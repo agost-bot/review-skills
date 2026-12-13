@@ -15,7 +15,7 @@ host=${BASH_REMATCH[1]} repo=${BASH_REMATCH[2]} number=${BASH_REMATCH[3]}
 pr=$(gh pr view "$url" --json headRefOid,baseRefOid,comments,reviews)
 head=$(jq -r .headRefOid <<<"$pr")
 base=$(jq -r .baseRefOid <<<"$pr")
-changes=$(git status --porcelain --untracked-files=normal)
+changes=$(git status --porcelain --untracked-files=normal --ignore-submodules=none)
 [ -z "$changes" ] || die "the worktree is not clean: commit or remove the changes"
 [ "$(git rev-parse HEAD)" = "$head" ] || die "HEAD is not the pull request's head $head: push, or check out its branch"
 git -c credential.helper='!gh auth git-credential' fetch --quiet "https://$host/$repo.git" "$base" \
