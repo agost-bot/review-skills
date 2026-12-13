@@ -1,0 +1,14 @@
+{
+  "name": "review-skills",
+  "description": "Skills that make agents get their work reviewed",
+  "owner": {
+    "name": "Agost Biro"
+  },
+  "plugins": [
+    {
+      "name": "review-skills",
+      "source": "./",
+      "description": "Codex reviews a pull request and the agent fixes the findings, round by round, until no P0 or P1 is left"
+    }
+  ]
+}
