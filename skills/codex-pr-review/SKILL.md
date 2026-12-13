@@ -53,4 +53,4 @@ Ask when you disagree with a P0 or P1, and when the same P0 or P1 is still there
 
 Run another round if this round fixed a P0 or P1, or if it was round 1 and you fixed anything. There is no limit on the number of rounds.
 
-Otherwise the review is finished, provided that no question to the user is open. Check that the pull request's head on GitHub is still the commit that you reviewed or pushed last. If somebody else pushed since, get their commits and run another round. If not, run `gh pr ready <pr-url>`, and tell the user how many rounds it took, what was fixed, and which findings you declined or left.
+Otherwise the review is finished, provided that no question to the user is open. Check that the pull request's head on GitHub is your local `HEAD`, and that every commit since the last one that Codex reviewed is a fix that you made in this review. If not, somebody else changed the pull request: get their commits and run another round. If so, run `gh pr ready <pr-url>`, and tell the user how many rounds it took, what was fixed, and which findings you declined or left.
