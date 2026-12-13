@@ -11,19 +11,21 @@ Invoking this skill authorizes you to push commits to the pull request's branch,
 
 ## 1. Make it a draft
 
-Open the pull request with `gh pr create --draft`. If it already exists and is not a draft, run `gh pr ready --undo`.
+Open the pull request with `gh pr create --draft`. If it already exists and is not a draft, run `gh pr ready <pr-url> --undo`.
 
 ## 2. Run a round
 
-Commit and push everything, then run the script from this skill's directory, in the background because a round can take longer than a foreground command may:
+Commit and push the pull request's work. If the worktree also holds changes that do not belong to the pull request, ask the user what to do with them.
+
+Then stay in the checkout of the pull request, and run this skill's script by its full path. Run it in the background, because a round can take longer than a foreground command may:
 
 ```bash
-scripts/codex-review.sh <pr-url> <round> <output.md>
+<directory of this skill>/scripts/codex-review.sh <pr-url> <round> <output.md>
 ```
 
 Put the output outside the repository, and count rounds from 1. The script checks that the worktree is clean and at the pull request's head, picks Codex's most capable model, and tells Codex how to review. From round 2 it tells Codex to focus on P0 and P1.
 
-Codex runs code and tests in your worktree, so leave the worktree alone until the script exits. It was clean before the round, so anything `git status` shows afterwards is Codex's leftovers: remove it.
+Codex runs code and tests in your worktree, so leave the worktree alone until the script exits. Then look at `git status`, and remove what Codex left behind: the changes that its log, `<output.md>.log`, shows it made. Any other change is somebody else's work: keep it, and ask the user.
 
 If the script fails, fix the cause it prints. When the cause needs the user, such as an outdated Codex or an expired login, ping them (see below) and wait.
 
@@ -51,4 +53,4 @@ Ask when you disagree with a P0 or P1, and when the same P0 or P1 is still there
 
 Run another round if this round fixed a P0 or P1, or if it was round 1 and you fixed anything. There is no limit on the number of rounds.
 
-Otherwise the review is finished, provided that no question to the user is open. Run `gh pr ready`, and tell the user how many rounds it took, what was fixed, and which findings you declined or left.
+Otherwise the review is finished, provided that no question to the user is open. Check that the pull request's head on GitHub is still the commit that you reviewed or pushed last. If somebody else pushed since, get their commits and run another round. If not, run `gh pr ready <pr-url>`, and tell the user how many rounds it took, what was fixed, and which findings you declined or left.

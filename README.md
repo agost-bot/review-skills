@@ -7,7 +7,7 @@ Skills that make agents get their work reviewed.
 Claude opens every pull request as a draft, has [Codex](https://github.com/openai/codex) review it, and fixes the findings round by round. The pull request becomes ready when no P0 or P1 finding is left. Claude never merges it.
 
 - Codex uses its own `review-agent` skill, its most capable model and `xhigh` effort. It reads the PR body and the whole discussion with `gh`, and it can run code and tests.
-- Round 1 fixes every finding that Claude agrees with. Later rounds fix only P0 and P1 findings.
+- Round 1 fixes every finding that Claude agrees with. Later rounds fix only P0 and P1 findings, and round 1 fixes that turned out incomplete or wrong.
 - If Claude disagrees with a P0 or P1, it pings you and waits. It declines a P2 or P3 by itself, and gives the reason in a comment on the pull request.
 
 ### Install

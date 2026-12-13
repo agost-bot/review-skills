@@ -15,10 +15,13 @@ host=${BASH_REMATCH[1]} repo=${BASH_REMATCH[2]} number=${BASH_REMATCH[3]}
 pr=$(gh pr view "$url" --json headRefOid,baseRefOid,comments,reviews)
 head=$(jq -r .headRefOid <<<"$pr")
 base=$(jq -r .baseRefOid <<<"$pr")
-[ -z "$(git status --porcelain)" ] || die "the worktree is not clean: commit or remove the changes"
+changes=$(git status --porcelain --untracked-files=normal)
+[ -z "$changes" ] || die "the worktree is not clean: commit or remove the changes"
 [ "$(git rev-parse HEAD)" = "$head" ] || die "HEAD is not the pull request's head $head: push, or check out its branch"
 git -c credential.helper='!gh auth git-credential' fetch --quiet "https://$host/$repo.git" "$base" \
   || die "cannot fetch the base commit $base"
+git merge-base "$base" HEAD >/dev/null \
+  || die "no merge base with the base commit $base. If this is a shallow clone, run 'git fetch --unshallow'"
 
 model=$(codex debug models | jq -r '
   [.models[] | select(.visibility == "list" and (.description | test("most capable"; "i")))]
@@ -39,7 +42,7 @@ fi
 prompt="Use \$review-agent to review pull request $url. The current directory is checked out at its head, $head. Review the changes since the merge base with the base commit, $base.
 
 Custom review instructions:
-- Before you review, read the whole pull request with the gh CLI: the body, the linked issues, and the entire discussion, which is every comment, every review and every inline review comment (gh api --paginate repos/$repo/pulls/$number/comments).
+- Before you review, read the whole pull request with the gh CLI: the body, the linked issues, and the entire discussion, which is every comment, every review and every inline review comment (gh api --hostname $host --paginate repos/$repo/pulls/$number/comments).
 - Review the PR body too. A claim in it that is wrong, outdated or misleading at the head commit is a finding. Cite it as 'PR body' instead of a file and line.
 - Run code and tests when that confirms or refutes a finding. The skill's read-only rule means that you leave the source files, the git state and everything on GitHub as they are.
 - If the discussion gives a reason for declining a finding, raise it again only if you can show that the reason is wrong.
