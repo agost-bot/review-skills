@@ -33,8 +33,8 @@
 # scratch with an empty Lake cache and no downloaded builds, except for Mathlib, whose build
 # files `lake exe cache get` fetches. Each copy uses the toolchain that its lean-toolchain names.
 # The script stops if Lean would read modules or build files from outside the worktree's path and
-# the toolchain, if a path package lies outside the worktree's path, or if a symlink in the
-# commit leads out of the copy.
+# the toolchain, if a path package lies outside the worktree's path, if a symlink in the commit
+# leads out of the copy, or if the commit has a package-overrides.json.
 set -euo pipefail
 
 die() { echo "lean-surface.sh: $*" >&2; exit 1; }
@@ -175,17 +175,13 @@ links() {
   done < <(find "$work/$1" -type l -print0)
 }
 
-# packages <side> <commit>: unless package-overrides.json replaces packages, clone each git
-# package that the copy's lake-manifest.json pins from the worktree's checkout of it, if that has
-# the pinned revision: the sources alone, in a repository of its own, so that the build reuses no
-# earlier build files. The clone happens in a new directory of $work and moves into the copy only
+# packages <side> <commit>: clone each git package that the copy's lake-manifest.json pins from
+# the worktree's checkout of it, if that has the pinned revision: the sources alone, in a
+# repository of its own, so that the build reuses no earlier build files. The clone happens in a new directory of $work and moves into the copy only
 # when it is complete. Lake fetches the others, and path packages come from the copy.
 packages() {
   local side=$1 dir=$work/$1/$prefix pkgs dest name type rev url src new fetched=()
   [[ -f $dir/lake-manifest.json ]] || return 0
-  # package-overrides.json can put other packages in the place of those in the manifest.
-  [[ ! -e $dir/$(jq -r '.lakeDir // ".lake"' "$dir/lake-manifest.json")/package-overrides.json &&
-    ! -e $dir/.lake/package-overrides.json ]] || return 0
   pkgs=$(jq -r '.packagesDir // ".lake/packages"' "$dir/lake-manifest.json")
   dest=$(cd "$dir" && realpath -m -- "$pkgs")
   [[ $dest == "$work/$side"/* ]] || return 0 # paths stops the script
@@ -206,20 +202,16 @@ packages() {
 }
 
 # paths <side> <commit>: print the first directory outside $top and the toolchain that Lean would
-# read modules or build files from, or that a path package of the manifest or of
-# package-overrides.json comes from, and fail. A package or
-# build directory there, such as an absolute buildDir or a path package outside the project,
-# would make the comparison read files that the commit does not hold.
+# read modules or build files from, or that a path package of the manifest comes from, and fail.
+# A package or build directory there, such as an absolute buildDir or a path package outside the
+# project, would make the comparison read files that the commit does not hold.
 paths() {
   local out tc r
   out=$(run "$1" lake --keep-toolchain env sh -c 'set -f
     realpath -m -- "$(lean --print-prefix)"
     IFS=:
     for e in $LEAN_PATH:$LEAN_SRC_PATH; do [ -z "$e" ] || realpath -m -- "$e"; done
-    for f in lake-manifest.json "$(jq -r ".lakeDir // \".lake\"" lake-manifest.json 2>/dev/null)"/package-overrides.json \
-      .lake/package-overrides.json; do
-      jq -r "(.packages // [])[] | select(.type == \"path\") | .dir" "$f" 2>/dev/null
-    done |
+    jq -r "(.packages // [])[] | select(.type == \"path\") | .dir" lake-manifest.json 2>/dev/null |
       while IFS= read -r e; do realpath -m -- "$e"; done' 2>"$work/env.log") ||
     { echo "Lake could not set up the copy of $2:"; cat "$work/env.log"; return 1; }
   tc=$(head -n1 <<<"$out")
@@ -229,10 +221,20 @@ paths() {
   done < <(tail -n +2 <<<"$out")
 }
 
+# overrides <side> <commit>: print the first package-overrides.json in the commit, and fail. Lake
+# applies one only once a manifest exists, so which packages a build gets can depend on the order
+# of Lake's commands, and the comparison would not know which build to trust.
+overrides() {
+  local f
+  f=$(find "$work/$1" -name package-overrides.json -print -quit)
+  [[ -z $f ]] || { echo "$2 has ${f#"$work/$1"/}, which can put other packages in place of those of the lakefile and the manifest"; return 1; }
+}
+
 # prepare <side> <commit>: get the copy ready to build. Prints why it cannot, and fails.
 prepare() {
   local side=$1 dir=$work/$1/$prefix
   links "$side" "$2" || return 1
+  overrides "$side" "$2" || return 1
   # elan installs the toolchain outside the sandbox, without running anything from it. The
   # commit names the toolchain, so its binaries run only in the sandbox.
   local tc
@@ -273,8 +275,7 @@ err=$(prepare head HEAD) || die "$err
 Review the Lean changes by hand."
 log=$(run head lake --keep-toolchain build "+$challenge:olean" "+$solution:olean" 2>&1) || die "lake build failed:
 $log"
-# Again after the build: without a committed lake-manifest.json, the first `lake env` writes one
-# from the lakefile alone, and only later commands apply package-overrides.json.
+# Again after the build, in case Lake set up packages then that the first check did not see.
 err=$(paths head HEAD) || die "$err
 Review the Lean changes by hand."
 err=$(probe head "$challenge" "$work/h.c" "$surface") || die "lean failed on the probe of $challenge:
