@@ -19,6 +19,8 @@ Put the files the steps write in one scratch directory outside the repository.
 
 The **requester** is the person whose request started the work. Quote their words exactly: the request, every later change of direction, and every decision they made, wherever they wrote it (your conversation with them, the PR body, linked issues, comments and reviews). Write the quotes to `requests.md`, each with where it came from. If you did not work with the requester, take the request from the pull request and its linked issues, and say so in the section.
 
+The section is public wherever the pull request is. Before a quote from a private conversation goes into it, leave out secrets, personal data and confidential details: replace such a part with a short summary in brackets.
+
 Done when every message of the requester that bears on the pull request is in `requests.md`.
 
 ## 2. Find the Lean changes
@@ -38,16 +40,22 @@ From the Lake project's root, run this skill's script by its full path. The merg
 <directory of this skill>/scripts/lean-surface.sh <merge-base> <table.tsv> <module> <theorem>...
 ```
 
-Without `comparator.json`, give the module that declares the main theorems and their full names, and compare the list of main theorems with the one at the merge base yourself. The script builds the modules, then prints each main theorem whose statement lines, surface or axioms changed, and the changed declarations grouped by the main theorems they are on. `<table.tsv>` gets every declaration of every surface.
+Without `comparator.json`, give the module that declares the main theorems and their full names, and compare the list of main theorems with the one at the merge base yourself. The script builds the modules, then prints:
+
+- each main theorem whose statement lines or surface changed, or that depends on an axiom beyond the standard three (or beyond those `comparator.json` permits);
+- the changed declarations, grouped by the main theorems they are on;
+- the changed code outside every declaration, with the main theorems below it: a `variable`, `open`, `notation`, `set_option` or `attribute` there can change a statement whose lines are the same.
+
+`<table.tsv>` gets every declaration of every surface. If the build made files, such as a `lake-manifest.json` that the project does not commit, the script lists them: remove them when this step is done.
 
 Each of these is a **Lean change**:
 
 - A main theorem is new, removed or renamed, or its statement changed.
 - A declaration on a main theorem's surface changed, even if the statement text is the same.
 - The theorem list or the permitted axioms of `comparator.json` changed, or an `opaque` declaration joined a surface.
-- A main theorem depends on an axiom beyond `propext`, `Classical.choice` and `Quot.sound`.
+- A main theorem depends on an axiom beyond `propext`, `Classical.choice` and `Quot.sound`, or beyond those that `comparator.json` permits.
 
-The script flags every touched line. Read the diff of each flagged declaration and statement: a change only to a proof, a comment, a docstring or line breaks is not a Lean change.
+The script flags every touched line. Read the diff of each flagged declaration, statement and line of outside code: a change only to a proof, a comment, a docstring or line breaks is not a Lean change, and neither is outside code that changes no statement, such as a `namespace` line.
 
 Then start the **blind reading** in the background, on the main theorems with a Lean change. Codex reads them in a read-only sandbox without network, so it sees neither the request nor your reading:
 
@@ -55,7 +63,7 @@ Then start the **blind reading** in the background, on the main theorems with a 
 <directory of this skill>/scripts/codex-reading.sh <table.tsv> <reading.md> <theorem>...
 ```
 
-Done when each flagged theorem is either a Lean change or cleared by its diff.
+Done when each flagged theorem and each line of outside code is either a Lean change or cleared by its diff.
 
 ## 3. Write the section
 
@@ -88,14 +96,14 @@ Done when you have applied every point of both answers, or rejected it with a re
 
 ## 5. Publish
 
-Put the section into the body:
+Put the section into the body, with the head commit that the section and the Codex check are about:
 
 ```bash
-<directory of this skill>/scripts/put-section.sh <pr-url> <section.md>
+<directory of this skill>/scripts/put-section.sh <pr-url> <head-sha> <section.md>
 ```
 
-It replaces the section between its hidden markers, or adds it at the end. If the body also has an older "For human review" section without markers that an agent wrote, move its open items into yours and delete it.
+It replaces the section between its hidden markers, or adds it at the end. If the pull request's head has moved, it stops: the new commits have had no agents' review. Then go back to codex-pr-review for another round, which ends with this skill again, or tell the user if you run this skill on its own. If the body also has an older "For human review" section without markers that an agent wrote, move its open items into yours and delete it.
 
-If the pull request is a draft, run `gh pr ready <pr-url>`. Then request the review of the requester, if you know their GitHub login, or else of the repository's owner, with `gh pr edit <pr-url> --add-reviewer <login>`. This also asks again when they have reviewed before. If GitHub refuses because your account cannot request reviews in this repository, post a comment that mentions them instead: `@<login> This pull request is ready for your review: <n> decisions in "For human review".` Skip the request when that person is the pull request's author.
+If the pull request is a draft, run `gh pr ready <pr-url>`. Then request the review of the requester, if you know their GitHub login, or else of the repository's owner, with `gh pr edit <pr-url> --add-reviewer <login>`. If neither is a person you can name, because the owner is an organization, ask the user whom to request. This also asks again when they have reviewed before. If GitHub refuses because your account cannot request reviews in this repository, post a comment that mentions them instead: `@<login> This pull request is ready for your review: <n> decisions in "For human review".` Skip the request when that person is the pull request's author.
 
 Tell the user how many items each group has, and whom you asked to review. If you had to comment instead of requesting the review, add that triage access for your account would let you request reviews.
