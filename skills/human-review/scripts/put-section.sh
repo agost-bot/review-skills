@@ -22,19 +22,20 @@ jq -j .body <<<"$pr" | tr -d '\r' | sed -e '$a\' >"$work/body"
 export HR_BLOCK=$work/block # awk reads the path from the environment, which keeps its backslashes
 
 # marks <file>: the markers outside fenced code blocks, one per line: S or E, the line number, and
-# 1 if the marker is the whole line; then U if a fenced code block is never closed. A fence may
-# follow a list marker or a quote's ">", and its closing fence may be indented.
+# 1 if the marker is the whole line; then U if a fenced code block is never closed. An opening
+# fence may follow a list marker or a quote's ">". A closing fence may follow only spaces and ">",
+# and starts at most 3 columns to the right of the opening fence.
 marks() {
   awk -v s="$start" -v e="$end" '
-    {
-      match($0, /^([[:space:]>]|[-*+][[:space:]]|[0-9]+[.)][[:space:]])*/); rest = substr($0, RLENGTH + 1)
-      if (match(rest, /^(```+|~~~+)/)) {
-        f = substr(rest, 1, RLENGTH)
-        if (fc == "") { fc = substr(f, 1, 1); fn = length(f); next }
-        if (substr(f, 1, 1) == fc && length(f) >= fn && substr(rest, RLENGTH + 1) ~ /^[[:space:]]*$/) { fc = ""; next }
-      }
+    fc == "" {
+      match($0, /^([[:space:]>]|[-*+][[:space:]]|[0-9]+[.)][[:space:]])*/); col = RLENGTH; rest = substr($0, col + 1)
+      if (match(rest, /^(```+|~~~+)/)) { fc = substr(rest, 1, 1); fn = RLENGTH; fcol = col; next }
     }
-    fc != "" { next }
+    fc != "" {
+      match($0, /^[[:space:]>]*/); col = RLENGTH; rest = substr($0, col + 1); sub(/[[:space:]]+$/, "", rest)
+      if (col <= fcol + 3 && rest ~ ("^" fc "+$") && length(rest) >= fn) fc = ""
+      next
+    }
     index($0, s) { print "S", NR, ($0 == s) }
     index($0, e) { print "E", NR, ($0 == e) }
     END { if (fc != "") print "U" }' "$1"

@@ -71,7 +71,7 @@ awk '
   h == 0 && t ~ /^Missed/ { h = 1; next }
   h == 1 && t ~ /^Wrong/ { if (!body) bad = 1; h = 2; body = 0; next }
   h == 2 && t ~ /^Not self-contained/ { if (!body) bad = 1; h = 3; body = 0; next }
-  h > 0 && /[^[:space:]]/ { body = 1 }
+  h > 0 && /[^[:space:]]/ && !/^[[:space:]]*([-=*_][[:space:]]*)+$/ { body = 1 } # not an underline or a rule
   END { exit bad || !(h == 3 && body) }' "$out" ||
   die "codex's answer does not have the headings Missed, Wrong and Not self-contained, each with an answer: see $out. Run the check again"
 echo "Answer:   $out"

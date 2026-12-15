@@ -47,7 +47,7 @@ Check each finding against the code, or the PR body, before you decide whether y
 
 Test the fixes, commit and push them, and update the PR body where they made it untrue.
 
-Then post one comment on the pull request for the round: the reviewed commit, the model, and every finding with its rating and its outcome (fixed in which commit, declined and why, left, or waiting for the user). Codex reads this comment in the next round, so the reasons for declining are what stops it from raising the same finding again.
+Then post one comment on the pull request for the round: the reviewed commit and the merge base that the script printed, the model, and every finding with its rating and its outcome (fixed in which commit, declined and why, left, or waiting for the user). Codex reads this comment in the next round, so the reasons for declining are what stops it from raising the same finding again.
 
 ### Ask the user
 
