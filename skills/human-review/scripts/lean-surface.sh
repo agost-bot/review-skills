@@ -25,9 +25,10 @@
 # surface at HEAD only), "left" (on this surface at <base-commit> only, with the file and lines
 # of <base-commit>) or "unknown" (when <base-commit> did not build).
 #
-# A copy uses the worktree's .lake/packages if its lean-toolchain and lake-manifest.json are the
-# same as the worktree's; otherwise Lake fetches the packages into the copy, which can take long.
-# The worktree stays as it is.
+# Each copy gets its own copy of each git package from the worktree's packages, when the
+# worktree's checkout of it is at the revision that the copy's lake-manifest.json pins and has no
+# change of its own; Lake fetches the others into the copy, which can take long. The worktree and
+# its packages stay as they are.
 set -euo pipefail
 
 die() { echo "lean-surface.sh: $*" >&2; exit 1; }
@@ -89,15 +90,27 @@ copy() {
     echo "$root"
 }
 
-# packages <project dir>: share the worktree's packages with a copy only when the same toolchain
-# builds the same revisions of them. Otherwise Lake fetches them into the copy.
+# packages <project dir> <commit>: give the copy its own copy of each git package that its
+# lake-manifest.json pins, from the worktree's packages, when the worktree's checkout of the
+# package is at the pinned revision and has no change of its own. Lake fetches the others, and
+# path packages come from the copy itself. The copy's build never touches the worktree's
+# packages.
 packages() {
-  mkdir -p "$1/.lake"
-  if [[ -d .lake/packages ]] && cmp -s lean-toolchain "$1/lean-toolchain" && cmp -s lake-manifest.json "$1/lake-manifest.json"; then
-    ln -s "$PWD/.lake/packages" "$1/.lake/packages"
-  elif jq -e '(.packages // []) | length > 0' "$1/lake-manifest.json" >/dev/null 2>&1; then
-    echo "lean-surface.sh: Lake fetches packages into the copy of $2, which can take long" >&2
-  fi
+  local dir=$1 pkgs name type rev src fetched=()
+  [[ -f $dir/lake-manifest.json ]] || return 0
+  pkgs=$(jq -r '.packagesDir // ".lake/packages"' "$dir/lake-manifest.json")
+  while IFS=$'\t' read -r name type rev; do
+    src=$pkgs/$name
+    if [[ $type == git && -d $src ]] && [[ $(git -C "$src" rev-parse HEAD 2>/dev/null) == "$rev" ]] &&
+      [[ -z $(git -C "$src" status --porcelain --untracked-files=normal -- . ':(exclude).lake' 2>/dev/null) ]]; then
+      mkdir -p "$dir/$pkgs"
+      cp -a --reflink=auto "$src" "$dir/$pkgs/" 2>/dev/null || cp -a "$src" "$dir/$pkgs/"
+    elif [[ $type == git ]]; then
+      fetched+=("$name")
+    fi
+  done < <(jq -r '(.packages // [])[] | [.name, .type, .rev // ""] | @tsv' "$dir/lake-manifest.json")
+  [[ ${#fetched[@]} -eq 0 ]] ||
+    echo "lean-surface.sh: Lake fetches ${fetched[*]} into the copy of $2, which can take long" >&2
 }
 
 # probe <project dir> <top> <module> <output> <command>...: run the commands with the module
@@ -295,7 +308,7 @@ awk -F'\t' -v OFS='\t' -v permitted="$permitted" -v comparator="$comparator" '
         if (present["b", r, t] && text["b", r, t] == text["h", r, t]) {
           printf "  %s%s, at %s:\n%s", t, where, loc["h", r, t], text["h", r, t]
           if (full["b", r, t] == full["h", r, t])
-            print "    It prints the same at both commits, even with pp.all: a declaration without a line of its own that the statement uses changed, such as one whose name starts with `_`."
+            print "    It prints the same at both commits, even with pp.all: the order of its universe parameters changed, or a declaration without a line of its own that the statement uses, such as one whose name starts with `_`."
           else {
             print "    It prints the same at both commits: an implicit argument or an instance changed. With pp.all, the words that differ:"
             printf "%s", middle(full["b", r, t], full["h", r, t])
