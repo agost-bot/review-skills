@@ -132,10 +132,12 @@ run() {
 # packages <side> <commit>: clone each git package that the copy's lake-manifest.json pins from
 # the worktree's checkout of it, if that has the pinned revision: the sources alone, in a
 # repository of its own, so that the build reuses no earlier build files. Lake fetches the others,
-# and path packages come from the copy.
+# and path packages come from the copy. A committed package-overrides.json can put other packages
+# in place of the manifest's, and Lake would keep a clone in place of an override: then Lake sets
+# up every package itself.
 packages() {
   local side=$1 dir=$work/$1/$prefix pkgs dest name type rev url src new fetched=()
-  [[ -f $dir/lake-manifest.json ]] || return 0
+  [[ -f $dir/lake-manifest.json && ! -f $dir/.lake/package-overrides.json ]] || return 0
   pkgs=$(jq -r '.packagesDir // ".lake/packages"' "$dir/lake-manifest.json")
   dest=$(cd "$dir" && realpath -m -- "$pkgs")
   [[ $dest == "$work/$side"/* ]] || return 0
