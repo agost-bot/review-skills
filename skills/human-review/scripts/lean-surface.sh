@@ -12,8 +12,8 @@
 # imports: commands such as `variable`, `open` and `notation` there can change a statement too.
 #
 # With comparator.json, the main theorems are its theorem_names: the surface comes from its
-# challenge_module and the axioms from its solution_module, and axioms that it permits are not
-# shown. The script also prints the changes to comparator.json. Without comparator.json, give the
+# challenge_module and the axioms from its solution_module, and only the axioms in its
+# permitted_axioms are not shown. The script also prints the changes to comparator.json. Without comparator.json, give the
 # module that declares the main theorems and their full names.
 #
 # <table.tsv> gets every declaration of every surface, one per line:
@@ -36,13 +36,14 @@ changes=$(status) || die "git status failed"
 [[ -z $changes ]] || die "commit or remove these changes first, so that the build is HEAD:
 $changes"
 
-permitted=
+permitted=propext,Classical.choice,Quot.sound comparator=
 if [[ $# -eq 0 ]]; then
   [[ -f comparator.json ]] || die "no comparator.json here: give the module and the theorems"
   surface_module=$(jq -er .challenge_module comparator.json)
   axiom_module=$(jq -er .solution_module comparator.json)
   mapfile -t theorems < <(jq -er '.theorem_names[]' comparator.json)
   permitted=$(jq -r '(.permitted_axioms // []) | join(",")' comparator.json)
+  comparator=1
   old=$(git show "$base:${prefix}comparator.json" 2>/dev/null || echo '{}')
   echo "Changes to comparator.json since $base:"
   jq -nr --argjson old "$old" --slurpfile new comparator.json '
@@ -63,10 +64,13 @@ fi
 
 build_log=$(lake build "+$surface_module:olean" "+$axiom_module:olean" 2>&1) || die "lake build failed:
 $build_log"
-made=$(status)
+# The worktree was clean, so every untracked file now is one that the build made. Ignored files
+# do not show, and a directory can hold files that were there before: list files, not directories.
+made=$(git -C "$top" status --porcelain --untracked-files=all --ignore-submodules=none)
 if [[ -n $made ]]; then
-  echo "The build made these files. Remove them when you are done, unless they belong in the pull request:"
-  echo "$made"
+  echo "The build made these $(wc -l <<<"$made") files. Remove exactly these files when you are done, and keep the directories that hold them:"
+  head -n 20 <<<"$made"
+  [[ $(wc -l <<<"$made") -le 20 ]] || echo "  ... and more: git status --porcelain --untracked-files=all lists them all"
   echo
 fi
 
@@ -91,27 +95,27 @@ $out"
 probe "$surface_module" "${theorems[@]/#/#human_review_surface }" "#human_review_files" >"$work/surface"
 probe "$axiom_module" "${theorems[@]/#/#human_review_axioms }" >"$work/axioms"
 
-# The lines that the diff adds or changes, as: file, first line, count (0 for a deletion after
-# the line). Git ends a "+++" line with a tab when the file name has a space.
-# For a deletion, the fourth field is the first removed line that is not blank or a comment.
-git -C "$top" -c core.quotePath=false diff -U0 --no-color --no-renames "$base" HEAD |
+# The hunks of the diff, as: file, first line, count (0 for a deletion after the line), then the
+# first line and count of the removed lines at <base-commit>. Git ends a "+++" line with a tab
+# when the file name has a space. The options fix the form of the output, whatever the user's git
+# configuration says.
+git -C "$top" -c core.quotePath=false diff -U0 --no-color --no-ext-diff --no-renames \
+  --src-prefix=a/ --dst-prefix=b/ "$base" HEAD |
   awk -v OFS='\t' '
-    function flush() { if (h != "") print h, gone; h = "" }
-    /^\+\+\+ / { flush(); file = substr($0, 7); sub(/\t$/, "", file); next }
-    /^@@ / { flush(); split($3, n, ","); sub(/^\+/, "", n[1]); h = file "\t" n[1] "\t" (2 in n ? n[2] : 1); gone = ""; next }
-    /^-/ && h != "" && gone == "" { t = substr($0, 2); if (t !~ /^[[:space:]]*($|--|\/-|-\/)/) gone = t }
-    END { flush() }' >"$work/hunks"
+    /^\+\+\+ / { file = substr($0, 7); sub(/\t$/, "", file); next }
+    /^@@ / { split($2, o, ","); sub(/^-/, "", o[1]); split($3, n, ","); sub(/^\+/, "", n[1])
+             print file, n[1], (2 in n ? n[2] : 1), o[1], (2 in o ? o[2] : 1) }' >"$work/hunks"
 
 # Print the main theorems, the changed declarations grouped by the main theorems whose surface
 # they are on (so that a change many theorems share shows once), then the changed lines outside
 # declarations.
-awk -F'\t' -v OFS='\t' -v table="$table" -v permitted="$permitted" -v top="$top" '
+awk -F'\t' -v OFS='\t' -v table="$table" -v permitted="$permitted" -v comparator="$comparator" -v top="$top" -v base="$base" '
   FILENAME == ARGV[1] {
     if ($1 == "A" && !index("," permitted ",", "," $3 ",")) ax[$2] = ax[$2] (ax[$2] == "" ? "" : ", ") $3
     if ($1 == "M") nosolution[$2] = 1
     next
   }
-  FILENAME == ARGV[2] { hf[++nh] = $1; hs[nh] = $2 + 0; hc[nh] = $3 + 0; hg[nh] = $4; next }
+  FILENAME == ARGV[2] { hf[++nh] = $1; hs[nh] = $2 + 0; hc[nh] = $3 + 0; hos[nh] = $4 + 0; hoc[nh] = $5 + 0; next }
   function changed(f, a, b,   i) {
     if (a == 0) return "unknown"
     for (i = 1; i <= nh; i++) {
@@ -127,19 +131,28 @@ awk -F'\t' -v OFS='\t' -v table="$table" -v permitted="$permitted" -v top="$top"
     return 0
   }
   function clip(t) { sub(/^[[:space:]]+/, "", t); return length(t) > 70 ? substr(t, 1, 70) "..." : t }
-  # Read a file of HEAD once, and mark its quiet lines: blank, comment, docstring or import.
-  function load(f,   line, l, depth, t, opens, closes) {
-    if (f in loaded) return
-    loaded[f] = 1; l = 0; depth = 0
-    while ((getline line < (top "/" f)) > 0) {
-      l++; text[f, l] = line; t = line; sub(/^[[:space:]]+/, "", t)
-      quiet[f, l] = depth > 0 || t == "" || t ~ /^(--|\/-|import[[:space:]])/
+  # Read a file once, from HEAD (v = "") or from <base-commit> (v = "base"), and mark its quiet
+  # lines: blank, comment or docstring.
+  function load(f, v,   cmd, line, l, depth, t, opens, closes) {
+    if ((v, f) in loaded) return
+    loaded[v, f] = 1; l = 0; depth = 0
+    cmd = v == "" ? "cat \"" top "/" f "\"" : "git -C \"" top "\" show \"" base ":" f "\" 2>/dev/null"
+    while ((cmd | getline line) > 0) {
+      l++; text[v, f, l] = line; t = line; sub(/^[[:space:]]+/, "", t)
+      quiet[v, f, l] = depth > 0 || t == "" || t ~ /^(--|\/-)/
       if (t ~ /^--/) continue
       opens = gsub(/\/-/, "&", t); closes = gsub(/-\//, "&", t)
       depth += opens - closes
       if (depth < 0) depth = 0
     }
-    close(top "/" f)
+    close(cmd)
+  }
+  # The first removed line of hunk i that is code, or "".
+  function gone(i,   l) {
+    if (hoc[i] == 0) return ""
+    load(hf[i], "base")
+    for (l = hos[i]; l < hos[i] + hoc[i]; l++) if (!quiet["base", hf[i], l]) return clip(text["base", hf[i], l])
+    return ""
   }
   $1 == "F" { own[$2] = 1; next }
   $1 == "R" { n = ++nr[$2]; ra[$2, n] = $3 + 0; rb[$2, n] = $4 + 0; next }
@@ -154,29 +167,36 @@ awk -F'\t' -v OFS='\t' -v table="$table" -v permitted="$permitted" -v top="$top"
     print $2, $3, $4, f, $6, $7, c > table
     count[$2]++; sf[$2, count[$2]] = f; sa[$2, count[$2]] = $6 + 0
     if (c == "no") next
-    nchg[$2]++
-    if (!($4 in decl)) {
-      decls[++nd] = $4
-      decl[$4] = $3 " " $4 "  " f ":" $6 "-" $7 (c == "unknown" ? "  (no source lines: check by hand)" : "")
+    if (c == "yes") nchg[$2]++; else nunk[$2]++
+    key = $4 "\t" f
+    if (!(key in decl)) {
+      decls[++nd] = key
+      decl[key] = $3 " " $4 "  " f ":" $6 "-" $7 (c == "unknown" ? "  (no source lines: check by hand)" : "")
     }
-    on[$2, $4] = 1
+    on[$2, key] = 1
   }
   END {
-    # Find the changed code lines that no declaration covers. Blank lines, comments, docstrings
-    # and imports are left out. Each block of them is ob_f[k]:ob_a[k]-ob_b[k].
+    # Find the changed code lines that no declaration covers. Blank lines, comments and
+    # docstrings are left out. Each block of them is ob_f[k]:ob_a[k]-ob_b[k]. A block of removed
+    # code has ob_b[k] = 0 when the hunk only removes lines, and -1 when it also adds some.
     for (i = 1; i <= nh; i++) {
       f = hf[i]
       if (!(f in own)) continue
+      g = gone(i)
       if (hc[i] == 0) {
-        if (hg[i] != "" && !covered(f, hs[i], 1)) { ob_f[++no] = f; ob_a[no] = hs[i]; ob_b[no] = 0; ob_t[no] = clip(hg[i]) }
+        if (g != "" && !covered(f, hs[i], 1)) { ob_f[++no] = f; ob_a[no] = hs[i]; ob_b[no] = 0; ob_t[no] = g }
         continue
       }
-      load(f)
+      load(f, "")
       first = 0
       for (l = hs[i]; l <= hs[i] + hc[i]; l++) {
-        if (l < hs[i] + hc[i] && !quiet[f, l] && !covered(f, l, 0)) { if (!first) first = l; last = l; continue }
-        if (first) { ob_f[++no] = f; ob_a[no] = first; ob_b[no] = last; ob_t[no] = clip(text[f, first]); first = 0 }
+        if (l < hs[i] + hc[i] && !quiet["", f, l] && !covered(f, l, 0)) { if (!first) first = l; last = l; continue }
+        if (first) { ob_f[++no] = f; ob_a[no] = first; ob_b[no] = last; ob_t[no] = clip(text["", f, first]); first = 0 }
       }
+      # Removed code was outside every declaration unless one declaration now covers the hunk.
+      if (g != "")
+        for (l = hs[i]; l < hs[i] + hc[i]; l++)
+          if (!covered(f, l, 0)) { ob_f[++no] = f; ob_a[no] = hs[i]; ob_b[no] = -1; ob_t[no] = g; break }
     }
     # Such a block can change every declaration below it in its file. Mark the main theorems
     # whose statement or surface has a declaration below one.
@@ -194,8 +214,9 @@ awk -F'\t' -v OFS='\t' -v table="$table" -v permitted="$permitted" -v top="$top"
       if (t in nosolution) s = s "; MISSING from the solution module"
       if (stmtc[t] != "no") s = s "; its lines changed at " stmt[t] ", check the statement"
       if (nchg[t] > 0) s = s "; " nchg[t] " of the " count[t] + 0 " declarations on its surface changed"
+      if (nunk[t] > 0) s = s "; " nunk[t] " declarations on its surface have no source lines, check them by hand"
       if (t in below) s = s "; changed code outside declarations sits above it or its surface, see the end"
-      if (ax[t] != "") s = s "; axioms beyond the " (permitted == "" ? "standard three" : "permitted ones") ": " ax[t]
+      if (ax[t] != "") s = s "; axioms beyond the " (comparator ? "permitted ones" : "standard three") ": " ax[t]
       if (s == "") unchanged = unchanged (unchanged == "" ? "" : ", ") t
       else print "  " t ": " substr(s, 3)
     }
@@ -215,7 +236,7 @@ awk -F'\t' -v OFS='\t' -v table="$table" -v permitted="$permitted" -v top="$top"
       print ""
       print "Changed code outside every declaration, in files that the main theorems import. A `variable`, `open`, `notation`, `set_option` or `attribute` here can change the declarations below it without a change to their lines:"
       for (k = 1; k <= no; k++)
-        print "  " ob_f[k] ":" (ob_b[k] == 0 ? " removed after line " ob_a[k] : ob_a[k] (ob_b[k] > ob_a[k] ? "-" ob_b[k] : "")) ": " ob_t[k] \
+        print "  " ob_f[k] ":" (ob_b[k] == 0 ? " removed after line " ob_a[k] : ob_b[k] < 0 ? ob_a[k] ": removed" : ob_a[k] (ob_b[k] > ob_a[k] ? "-" ob_b[k] : "")) ": " ob_t[k] \
           (under[k] == "" ? "" : "\n      above the statement or surface of: " under[k])
     }
   }' "$work/axioms" "$work/hunks" "$work/surface"

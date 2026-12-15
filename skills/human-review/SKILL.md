@@ -19,7 +19,7 @@ Put the files the steps write in one scratch directory outside the repository.
 
 The **requester** is the person whose request started the work. Quote their words exactly: the request, every later change of direction, and every decision they made, wherever they wrote it (your conversation with them, the PR body, linked issues, comments and reviews). Write the quotes to `requests.md`, each with where it came from. If you did not work with the requester, take the request from the pull request and its linked issues, and say so in the section.
 
-The section is public wherever the pull request is. Before a quote from a private conversation goes into it, leave out secrets, personal data and confidential details: replace such a part with a short summary in brackets.
+Codex reads `requests.md`, and the section is public wherever the pull request is. So in a quote from a private conversation, replace secrets, personal data and confidential details with a short summary in brackets before you write it to `requests.md`.
 
 Done when every message of the requester that bears on the pull request is in `requests.md`.
 
@@ -104,6 +104,6 @@ Put the section into the body, with the head commit that the section and the Cod
 
 It replaces the section between its hidden markers, or adds it at the end. If the pull request's head has moved, it stops: the new commits have had no agents' review. Then go back to codex-pr-review for another round, which ends with this skill again, or tell the user if you run this skill on its own. If the body also has an older "For human review" section without markers that an agent wrote, move its open items into yours and delete it.
 
-If the pull request is a draft, run `gh pr ready <pr-url>`. Then request the review of the requester, if you know their GitHub login, or else of the repository's owner, with `gh pr edit <pr-url> --add-reviewer <login>`. If neither is a person you can name, because the owner is an organization, ask the user whom to request. This also asks again when they have reviewed before. If GitHub refuses because your account cannot request reviews in this repository, post a comment that mentions them instead: `@<login> This pull request is ready for your review: <n> decisions in "For human review".` Skip the request when that person is the pull request's author.
+Right before you mark the pull request ready, check again that `gh pr view <pr-url> --json headRefOid` is the full head SHA that you passed to the script: if not, go back as above. If the pull request is a draft, run `gh pr ready <pr-url>`. Then request the review of the requester, if you know their GitHub login, or else of the repository's owner, with `gh pr edit <pr-url> --add-reviewer <login>`. If neither is a person you can name, because the owner is an organization, ask the user whom to request. This also asks again when they have reviewed before. If GitHub refuses because your account cannot request reviews in this repository, post a comment that mentions them instead: `@<login> This pull request is ready for your review: <n> decisions in "For human review".` Skip the request when that person is the pull request's author.
 
 Tell the user how many items each group has, and whom you asked to review. If you had to comment instead of requesting the review, add that triage access for your account would let you request reviews.

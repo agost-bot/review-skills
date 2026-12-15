@@ -14,8 +14,8 @@ are 0 when Lean has no source position for a declaration.
   constructors of inductive types, to the end. It does not follow proofs.
 * `M <theorem>` if `T` does not exist.
 
-`#human_review_axioms T` prints `A <theorem> <axiom>` for each axiom that `T` depends on, other
-than `propext`, `Classical.choice` and `Quot.sound`, or `M <theorem>` if `T` does not exist.
+`#human_review_axioms T` prints `A <theorem> <axiom>` for each axiom that `T` depends on, or
+`M <theorem>` if `T` does not exist.
 
 `#human_review_files` prints `F <file>` for each module of this workspace that the file imports,
 and `R <file> <first line> <last line>` for each declaration in it. Lines that no declaration
@@ -118,8 +118,10 @@ elab "#human_review_surface " id:ident : command => do
       let some ci := env.find? c | continue
       let (a, b) ← linesOf c
       -- Lean makes some declarations without source lines, such as `T.ctorIdx` for an inductive
-      -- type `T`, or `f.go` for a `where` helper of `f`. Their parent is on the list.
-      if a == 0 && env.contains c.getPrefix then continue
+      -- type `T`, `f.go` for a `where` helper of `f`, or a private `m.splitter` for a matcher
+      -- `m`. Their parent is on the list, or is a declaration that Lean made.
+      if a == 0 && (env.contains c.getPrefix || env.contains (privateToUserName c).getPrefix) then
+        continue
       let k := if isPrivateName c then s!"private {kind ci}" else kind ci
       IO.println s!"D\t{thm}\t{k}\t{privateToUserName c}\t{file}\t{a}\t{b}"
   | _, _ => IO.println s!"M\t{thm}"
@@ -129,10 +131,8 @@ elab "#human_review_axioms " id:ident : command => do
   if !(← getEnv).contains thm then
     IO.println s!"M\t{thm}"
     return
-  let standard := [``propext, ``Classical.choice, ``Quot.sound]
   for ax in ← liftCoreM (collectAxioms thm) do
-    if !standard.contains ax then
-      IO.println s!"A\t{thm}\t{ax}"
+    IO.println s!"A\t{thm}\t{ax}"
 
 elab "#human_review_files" : command => do
   let env ← getEnv
