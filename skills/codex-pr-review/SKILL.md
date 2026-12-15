@@ -75,4 +75,4 @@ Otherwise, once no round is left to run, the review is finished, provided that n
 - `HEAD` still contains the reviewed commit: `git merge-base --is-ancestor <reviewed-sha> HEAD` succeeds.
 - Every commit in `git log <reviewed-sha>..HEAD` is a fix that you made in this review.
 
-If one of these is false, bring your checkout to the pull request's current head and run another round. If all are true, use the human-review skill: it writes what the person must decide into the body, marks the pull request ready, and requests their review. Then tell the user how many rounds it took, what was fixed, and which findings you declined or left.
+If one of these is false, bring your checkout to the pull request's current head and run another round. If all are true, use the human-review skill with your local `HEAD` as the reviewed head: it writes what the person must decide into the body, marks the pull request ready, and requests their review. Then tell the user how many rounds it took, what was fixed, and which findings you declined or left.
