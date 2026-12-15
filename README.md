@@ -32,7 +32,7 @@ In Claude Code:
 
 Or copy both folders in `skills/` to `~/.claude/skills/`.
 
-You need `jq`, `gh` and an up-to-date `codex`, both logged in. For Lean projects, human-review also needs `lake` and bubblewrap (`bwrap`). It builds the base commit and the head from scratch, in temporary copies, inside a bubblewrap sandbox that can write only to its temporary directory and Mathlib's cache. Each copy clones the project's git packages and builds them from source, except Mathlib, whose build files it fetches with `lake exe cache get`. In a project with Mathlib, each copy holds about 6 GB of them, so point `TMPDIR` at a disk if `/tmp` is in memory. Pings reach your phone only if Remote Control is connected.
+You need `jq`, `gh` and an up-to-date `codex`, both logged in. For Lean projects, human-review also needs `lake` and bubblewrap (`bwrap`). It builds the base commit and the head from scratch, in temporary copies, each inside a bubblewrap sandbox where the copy takes the place of the worktree and only the script's temporary directory and Mathlib's cache can be written. Each copy clones the project's git packages and builds them from source, except Mathlib, whose build files it fetches with `lake exe cache get`. In a project with Mathlib, each copy holds about 6 GB of them, so point `TMPDIR` at a disk if `/tmp` is in memory. Pings reach your phone only if Remote Control is connected.
 
 ## Security
 
