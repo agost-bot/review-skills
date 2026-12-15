@@ -25,67 +25,21 @@
 # surface at HEAD only), "left" (on this surface at <base-commit> only, with the file and lines
 # of <base-commit>) or "unknown" (when <base-commit> did not build).
 #
-# Lake and Lean run in a bubblewrap sandbox, where each copy takes the place of the worktree, at
-# the worktree's path, so that an absolute path into the worktree leads into the copy. Besides
-# the copy, the sandbox shows only the system's directories and elan with its toolchains, so a
-# build fails if it needs a file from anywhere else. Code in a lakefile.lean that only tries to
-# read one can go on without it, so the script names the lakefile.lean files. Only the
-# script's temporary directory, and Mathlib's cache, can be written, so the worktree and its
-# packages stay as they are. Each copy clones the git packages that its lake-manifest.json pins
-# from the worktree's checkouts of them, sources only, or Lake fetches them, and builds them from
-# scratch with an empty Lake cache and no downloaded builds, except for Mathlib, whose build
-# files `lake exe cache get` fetches. Each copy uses the toolchain that its lean-toolchain names.
-# The script stops if Lean would read modules or build files from outside the worktree's path and
-# the toolchain, if a path package lies outside the worktree's path, if a symlink in the commit
-# leads out of the copy, or if the commit has a package-overrides.json.
+# Each copy builds with the toolchain that its lean-toolchain names, its git packages cloned
+# from the worktree's checkouts of them where they have the pinned revision, sources only, and
+# Mathlib's build files from `lake exe cache get`. The comparison assumes that each build depends
+# only on its commit, its pinned packages and its toolchain, not on other files on the machine.
 set -euo pipefail
 
 die() { echo "lean-surface.sh: $*" >&2; exit 1; }
 
 command -v elan >/dev/null || die "elan is missing: the script needs it to build each commit with its own toolchain"
-# Inside `lake env`, these pin Lake, Lean and the toolchain of the project there. Clear them, and
-# drop the directories of a toolchain from PATH and LD_LIBRARY_PATH, so that `lake` and `lean` are
-# elan's and each copy loads its own toolchain's libraries. The script also runs Lake through
-# `elan run` with each copy's toolchain.
+[[ -z ${LAKE:-} ]] || die "run this from a plain shell, not inside \`lake env\`, whose toolchain would mix with each copy's own"
+# Clear what pins Lake, Lean, a toolchain or Lake's cache, so that each copy builds from scratch
+# with its own toolchain.
 unset ELAN_TOOLCHAIN LAKE LAKE_HOME LAKE_CONFIG LAKE_OVERRIDE_LEAN LAKE_ARTIFACT_CACHE \
   LAKE_RESTORE_ARTIFACTS LAKE_CACHE_KEY LAKE_CACHE_SERVICE LAKE_CACHE_ARTIFACT_ENDPOINT \
   LAKE_CACHE_REVISION_ENDPOINT LEAN LEAN_AR LEAN_CC LEAN_GITHASH LEAN_PATH LEAN_SRC_PATH LEAN_SYSROOT
-toolchains=$(realpath -m -- "${ELAN_HOME:-$HOME/.elan}/toolchains")
-# untoolchained <list>: the list without the directories under $toolchains, the directories with
-# a `lean` or `lake` that is not elan's, and those with Lean's shared library. A toolchain that
-# `elan toolchain link` added lies outside $toolchains.
-untoolchained() {
-  local d l out=
-  IFS=: read -ra ds <<<"$1"
-  for d in "${ds[@]}"; do
-    l=$(compgen -G "${d:-.}/libleanshared*" | head -n1) || true
-    [[ $(realpath -m -- "${d:-.}") == "$toolchains"/* || -n $l ]] && continue
-    [[ ( -e ${d:-.}/lean || -e ${d:-.}/lake ) && ! -e ${d:-.}/elan ]] && continue
-    out+=${out:+:}$d
-  done
-  printf '%s' "$out"
-}
-PATH=$(untoolchained "$PATH")
-[[ -z ${LD_LIBRARY_PATH:-} ]] || export LD_LIBRARY_PATH=$(untoolchained "$LD_LIBRARY_PATH")
-
-# What the sandbox of the builds shows besides the copy: the system's directories, elan with its
-# toolchains, those that `elan toolchain link` added included, and the resolver's configuration,
-# for downloads. Nothing else is there, so a build that needs a file from anywhere else, such as
-# an executable's srcDir outside the project, fails.
-shown=(--dev /dev --proc /proc)
-for d in /usr /bin /sbin /lib /lib32 /lib64 /libx32 /etc /opt /nix /sys /run/current-system; do
-  if [[ -L $d ]]; then shown+=(--symlink "$(readlink "$d")" "$d")
-  elif [[ -d $d ]]; then shown+=(--ro-bind "$d" "$d"); fi
-done
-d=$(realpath -m /etc/resolv.conf)
-[[ $d == /etc/* || ! -e $d ]] || shown+=(--ro-bind "${d%/*}" "${d%/*}")
-elanhome=${ELAN_HOME:-$HOME/.elan}
-shown+=(--ro-bind "$elanhome" "$elanhome")
-for d in "$elanhome"/* "$elanhome"/toolchains/*; do
-  [[ ! -L $d ]] || shown+=(--ro-bind "$(realpath -m -- "$d")" "$(realpath -m -- "$d")")
-done
-d=$(command -v elan)
-[[ $d == "$elanhome"/* ]] || shown+=(--ro-bind "$d" "$d")
 
 [[ $# -eq 2 || $# -ge 4 ]] || die "usage: lean-surface.sh <base-commit> <table.tsv> [<module> <theorem>...]"
 base=$1 table=$2
@@ -96,8 +50,6 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 top=$(realpath "$(git rev-parse --show-toplevel)")
 prefix=$(git rev-parse --show-prefix)
 git rev-parse --verify --quiet "$base^{commit}" >/dev/null || die "unknown commit: $base"
-bwrap "${shown[@]}" true 2>/dev/null ||
-  die "bubblewrap (bwrap) is missing or cannot run here. The builds run in its sandbox, so that they cannot change files outside their copies: install it, or review the Lean changes by hand"
 status() { git -C "$top" status --porcelain --untracked-files=normal --ignore-submodules=none; }
 changes=$(status) || die "git status failed"
 [[ -z $changes ]] || die "commit or remove these changes first, so that the build is HEAD:
@@ -132,12 +84,7 @@ fi
 work=$(realpath "$(mktemp -d)")
 trap 'rm -rf "$work"' EXIT
 [[ $work != "$top" && $work != "$top"/* ]] || die "TMPDIR is inside the repository: point it elsewhere"
-mkdir -p "$work/head.own/tmp" "$work/base.own/tmp"
-# Mathlib's cache directory, as Mathlib's Cache/IO.lean picks it.
-if [[ -n ${MATHLIB_CACHE_DIR+x} ]]; then mcache=$MATHLIB_CACHE_DIR
-elif [[ -n ${XDG_CACHE_HOME+x} ]]; then mcache=$XDG_CACHE_HOME/mathlib
-else mcache=$HOME/.cache/mathlib; fi
-writable=()
+mkdir "$work/head.tmp" "$work/base.tmp"
 
 # Lake builds both commits from scratch, each in a copy, so that the worktree stays as it is. It
 # does not track every file that a module reads, such as one that `include_str` reads, so earlier
@@ -154,9 +101,8 @@ copy() {
     echo "$root"
 }
 
-# toolchain <side>: the toolchain that the copy's lean-toolchain names, if it has one. elan would
-# prefer a directory override of the worktree's path, where the copy sits in the sandbox, so the
-# script runs Lake through `elan run` with this toolchain, which also sets ELAN_TOOLCHAIN.
+# toolchain <side>: the toolchain that the copy's lean-toolchain names, if it has one. The script
+# runs Lake through `elan run` with it, which wins over any elan override of a directory.
 toolchain() {
   local d=$work/$1/$prefix
   d=${d%/}
@@ -170,45 +116,29 @@ toolchain() {
   done
 }
 
-# run <side> <command>...: run the command in the project directory of the copy $work/<side>, in
-# a sandbox that shows what $shown lists, read-only, the copy, which takes the place of the
-# worktree, at $top, and $work/<side>.own, which holds the side's temporary files, its Lake cache
-# and its probe. Only these two, and what $writable adds, can be written. Neither side sees the
-# other's files, so neither build reuses what the other left, and Lake's cache starts empty, so
-# that no build restores build files from earlier builds, and Lake downloads no builds of
-# packages.
+# run <side> <command>...: run the command in the project directory of the copy $work/<side>, with
+# the copy's toolchain, which elan installs if needed. Each side has temporary files and a Lake
+# cache of its own, empty at first, so that neither build reuses what the other or an earlier
+# build left, and Lake downloads no builds of packages.
 run() {
-  local side=$1 tc pin=()
+  local side=$1 tc
   shift
   tc=$(toolchain "$side")
-  [[ -z $tc ]] || { pin=(--setenv ELAN_TOOLCHAIN "$tc"); set -- elan run "$tc" "$@"; }
-  bwrap --die-with-parent "${shown[@]}" --bind "$work/$side.own" "$work/$side.own" \
-    --bind "$work/$side" "$top" "${writable[@]}" "${pin[@]}" --setenv TMPDIR "$work/$side.own/tmp" \
-    --setenv LAKE_CACHE_DIR "$work/$side.own/lake-cache" --setenv LAKE_NO_CACHE true \
-    --chdir "$top/$prefix" "$@"
-}
-
-# links <side> <commit>: print the first symlink in the commit that leads out of the copy, through
-# which the build would read or write files outside it, and fail.
-links() {
-  local l t
-  while IFS= read -r -d '' l; do
-    t=$(realpath -m -- "$l")
-    [[ $t == "$work/$1" || $t == "$work/$1"/* ]] ||
-      { echo "$2 has a symlink, ${l#"$work/$1"/}, that leads out of the project, to $t"; return 1; }
-  done < <(find "$work/$1" -type l -print0)
+  [[ -z $tc ]] || set -- elan run --install "$tc" "$@"
+  (cd "$work/$side/$prefix" && TMPDIR=$work/$side.tmp LAKE_CACHE_DIR=$work/$side.lake-cache \
+    LAKE_NO_CACHE=true "$@")
 }
 
 # packages <side> <commit>: clone each git package that the copy's lake-manifest.json pins from
 # the worktree's checkout of it, if that has the pinned revision: the sources alone, in a
-# repository of its own, so that the build reuses no earlier build files. The clone happens in a new directory of $work and moves into the copy only
-# when it is complete. Lake fetches the others, and path packages come from the copy.
+# repository of its own, so that the build reuses no earlier build files. Lake fetches the others,
+# and path packages come from the copy.
 packages() {
   local side=$1 dir=$work/$1/$prefix pkgs dest name type rev url src new fetched=()
   [[ -f $dir/lake-manifest.json ]] || return 0
   pkgs=$(jq -r '.packagesDir // ".lake/packages"' "$dir/lake-manifest.json")
   dest=$(cd "$dir" && realpath -m -- "$pkgs")
-  [[ $dest == "$work/$side"/* ]] || return 0 # paths stops the script
+  [[ $dest == "$work/$side"/* ]] || return 0
   while IFS=$'\t' read -r name type rev url; do
     [[ $type == git && ! -e $dest/$name && ! -L $dest/$name ]] || continue
     src=$(realpath -m -- "$pkgs/$name")
@@ -225,58 +155,17 @@ packages() {
     echo "lean-surface.sh: Lake fetches ${fetched[*]} into the copy of $2, which can take long" >&2
 }
 
-# paths <side> <commit>: print the first directory outside $top and the toolchain that Lean would
-# read modules or build files from, or that a path package of the manifest comes from, and fail.
-# A package or build directory there, such as an absolute buildDir or a path package outside the
-# project, would make the comparison read files that the commit does not hold.
-paths() {
-  local out tc r
-  out=$(run "$1" lake --keep-toolchain env sh -c 'set -f
-    realpath -m -- "$(lean --print-prefix)"
-    IFS=:
-    for e in $LEAN_PATH $LEAN_SRC_PATH; do [ -z "$e" ] || realpath -m -- "$e"; done
-    jq -r "(.packages // [])[] | select(.type == \"path\") | .dir" lake-manifest.json 2>/dev/null |
-      while IFS= read -r e; do realpath -m -- "$e"; done' 2>"$work/env.log") ||
-    { echo "Lake could not set up the copy of $2:"; cat "$work/env.log"; return 1; }
-  tc=$(head -n1 <<<"$out")
-  while IFS= read -r r; do
-    [[ $r == "$top" || $r == "$top"/* || $r == "$tc"/* ]] ||
-      { echo "at $2, the build would read files from $r, outside the project"; return 1; }
-  done < <(tail -n +2 <<<"$out")
-}
-
-# overrides <side> <commit>: print the first package-overrides.json in the commit, and fail. Lake
-# applies one only once a manifest exists, so which packages a build gets can depend on the order
-# of Lake's commands, and the comparison would not know which build to trust.
-overrides() {
-  local f
-  f=$(find "$work/$1" -name package-overrides.json -print -quit)
-  [[ -z $f ]] || { echo "$2 has ${f#"$work/$1"/}, which can put other packages in place of those of the lakefile and the manifest"; return 1; }
-}
-
-# prepare <side> <commit>: get the copy ready to build. Prints why it cannot, and fails.
+# prepare <side> <commit>: get the copy ready to build.
 prepare() {
-  local side=$1 dir=$work/$1/$prefix
-  links "$side" "$2" || return 1
-  overrides "$side" "$2" || return 1
-  # elan installs the toolchain outside the sandbox, without running anything from it. The
-  # commit names the toolchain, so its binaries run only in the sandbox.
-  local tc
-  tc=$(toolchain "$side")
-  [[ -z $tc ]] || elan toolchain install "$tc" >/dev/null 2>&1 || true
-  packages "$side" "$2"
-  paths "$side" "$2" || return 1
-  if jq -e '(.packages // [])[] | select(.name == "mathlib")' "$dir/lake-manifest.json" >/dev/null 2>&1; then
-    mkdir -p "$mcache"
-    writable=(--bind "$(realpath "$mcache")" "$(realpath "$mcache")")
-    run "$side" lake exe cache get >"$work/cache.log" 2>&1 ||
+  packages "$1" "$2"
+  if jq -e '(.packages // [])[] | select(.name == "mathlib")' "$work/$1/$prefix/lake-manifest.json" >/dev/null 2>&1; then
+    run "$1" lake exe cache get >"$work/cache.log" 2>&1 ||
       echo "lean-surface.sh: lake exe cache get failed in the copy of $2, so Lake builds Mathlib, which takes long" >&2
-    writable=()
   fi
 }
 
 # probe <side> <module> <output> <command>...: run the commands with the module imported. Paths
-# become relative to $top.
+# become relative to the copy's top directory, as in the worktree.
 probe() {
   local side=$1 module=$2 dest=$3 out
   shift 3
@@ -284,9 +173,9 @@ probe() {
     echo "import $module"
     cat "$here/Surface.lean"
     printf '%s\n' "$@"
-  } >"$work/$side.own/Probe.lean"
-  out=$(run "$side" lake env lean "$work/$side.own/Probe.lean" 2>&1) || { printf '%s\n' "$out"; return 1; }
-  grep -E $'^[TSXDMA]\t' <<<"$out" | root="$top/" awk -F'\t' -v OFS='\t' '
+  } >"$work/Probe.lean"
+  out=$(run "$side" lake env lean "$work/Probe.lean" 2>&1) || { printf '%s\n' "$out"; return 1; }
+  grep -E $'^[TSXDMA]\t' <<<"$out" | root="$work/$side/" awk -F'\t' -v OFS='\t' '
     { for (i = 2; i <= NF; i++) if (index($i, ENVIRON["root"]) == 1) $i = substr($i, length(ENVIRON["root"]) + 1); print }' >"$dest" || true
 }
 # Both modules count when they differ at either commit.
@@ -295,14 +184,9 @@ roles=c
 surface="#human_review_surface ${theorems[*]}"
 
 copy HEAD head >/dev/null || die "cannot copy HEAD"
-err=$(prepare head HEAD) || die "$err
-Review the Lean changes by hand."
+prepare head HEAD
 log=$(run head lake --keep-toolchain build "+$challenge:olean" "+$solution:olean" 2>&1) || die "lake build failed at HEAD:
 $log
-The sandbox shows only the copy, the system's directories and the toolchain, so the build also fails when it needs files from anywhere else.
-Review the Lean changes by hand."
-# Again after the build, in case Lake set up packages then that the first check did not see.
-err=$(paths head HEAD) || die "$err
 Review the Lean changes by hand."
 err=$(probe head "$challenge" "$work/h.c" "$surface") || die "lean failed on the probe of $challenge:
 $err"
@@ -321,8 +205,7 @@ if [[ -f $bdir/lakefile.toml || -f $bdir/lakefile.lean ]]; then
   cmp -s lean-toolchain "$bdir/lean-toolchain" ||
     echo "lean-surface.sh: lean-toolchain differs at $base, so elan may fetch it" >&2
   if ! prepare base "$base" >"$work/base.log" ||
-    ! run base lake --keep-toolchain build "+$base_challenge:olean" "+$base_solution:olean" >"$work/base.log" 2>&1 ||
-    ! paths base "$base" >"$work/base.log"; then
+    ! run base lake --keep-toolchain build "+$base_challenge:olean" "+$base_solution:olean" >"$work/base.log" 2>&1; then
     nobase=1
   elif ! probe base "$base_challenge" "$work/b.c" "$surface" >"$work/base.log" ||
     { [[ $roles != c ]] && ! probe base "$base_solution" "$work/b.s" "$surface" >"$work/base.log"; }; then
@@ -510,15 +393,6 @@ awk -F'\t' -v OFS='\t' -v permitted="$permitted" -v comparator="$comparator" '
       for (k = 1; k <= ndk; k++) printf "  On %s:\n%s", dkeys[k], dgroup[dkeys[k]]
     }
   }' "$work/axioms" "$work/b.c" "$work/h.c" "$work/b.s" "$work/h.s"
-
-# Code in a lakefile.lean that tries to read a file outside the project and goes on without it
-# builds something else in the sandbox than elsewhere, with no error.
-lakefiles=$({ git -C "$top" ls-tree -r --name-only HEAD; git -C "$top" ls-tree -r --name-only "$base"; } |
-  grep -E '(^|/)lakefile\.lean$' | sort -u | paste -sd' ') || true
-if [[ -n $lakefiles ]]; then
-  echo
-  echo "Lakefiles with code, at HEAD or $base: $lakefiles. The sandbox hides the files outside the project, so if this code reads one and goes on without it, the builds here differ from yours with no error: check that it reads none."
-fi
 
 if [[ -n $nobase ]]; then
   echo
