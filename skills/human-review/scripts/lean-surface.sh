@@ -233,12 +233,11 @@ paths() {
 prepare() {
   local side=$1 dir=$work/$1/$prefix
   links "$side" "$2" || return 1
-  # elan installs the toolchain, outside the sandbox.
+  # elan installs the toolchain outside the sandbox, without running anything from it. The
+  # commit names the toolchain, so its binaries run only in the sandbox.
   local tc
   tc=$(toolchain "$side")
-  if [[ -n $tc ]]; then
-    (cd "$dir" && elan run --install "$tc" lake --version) >/dev/null 2>&1 || true
-  fi
+  [[ -z $tc ]] || elan toolchain install "$tc" >/dev/null 2>&1 || true
   packages "$side" "$2"
   paths "$side" "$2" || return 1
   if jq -e '(.packages // [])[] | select(.name == "mathlib")' "$dir/lake-manifest.json" >/dev/null 2>&1; then
@@ -274,6 +273,10 @@ err=$(prepare head HEAD) || die "$err
 Review the Lean changes by hand."
 log=$(run head lake --keep-toolchain build "+$challenge:olean" "+$solution:olean" 2>&1) || die "lake build failed:
 $log"
+# Again after the build: without a committed lake-manifest.json, the first `lake env` writes one
+# from the lakefile alone, and only later commands apply package-overrides.json.
+err=$(paths head HEAD) || die "$err
+Review the Lean changes by hand."
 err=$(probe head "$challenge" "$work/h.c" "$surface") || die "lean failed on the probe of $challenge:
 $err"
 if [[ $roles != c ]]; then
@@ -291,7 +294,8 @@ if [[ -f $bdir/lakefile.toml || -f $bdir/lakefile.lean ]]; then
   cmp -s lean-toolchain "$bdir/lean-toolchain" ||
     echo "lean-surface.sh: lean-toolchain differs at $base, so elan may fetch it" >&2
   if ! prepare base "$base" >"$work/base.log" ||
-    ! run base lake --keep-toolchain build "+$base_challenge:olean" "+$base_solution:olean" >"$work/base.log" 2>&1; then
+    ! run base lake --keep-toolchain build "+$base_challenge:olean" "+$base_solution:olean" >"$work/base.log" 2>&1 ||
+    ! paths base "$base" >"$work/base.log"; then
     nobase=1
   elif ! probe base "$base_challenge" "$work/b.c" "$surface" >"$work/base.log" ||
     { [[ $roles != c ]] && ! probe base "$base_solution" "$work/b.s" "$surface" >"$work/base.log"; }; then
