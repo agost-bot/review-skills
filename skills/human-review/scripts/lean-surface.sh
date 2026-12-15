@@ -28,7 +28,8 @@
 # Lake and Lean run in a bubblewrap sandbox, where each copy takes the place of the worktree, at
 # the worktree's path, so that an absolute path into the worktree leads into the copy. Besides
 # the copy, the sandbox shows only the system's directories and elan with its toolchains, so a
-# build fails if it reads a file from anywhere else. Only the
+# build fails if it needs a file from anywhere else. Code in a lakefile.lean that only tries to
+# read one can go on without it, so the script names the lakefile.lean files. Only the
 # script's temporary directory, and Mathlib's cache, can be written, so the worktree and its
 # packages stay as they are. Each copy clones the git packages that its lake-manifest.json pins
 # from the worktree's checkouts of them, sources only, or Lake fetches them, and builds them from
@@ -69,7 +70,7 @@ PATH=$(untoolchained "$PATH")
 
 # What the sandbox of the builds shows besides the copy: the system's directories, elan with its
 # toolchains, those that `elan toolchain link` added included, and the resolver's configuration,
-# for downloads. Nothing else is there, so a build that reads a file from anywhere else, such as
+# for downloads. Nothing else is there, so a build that needs a file from anywhere else, such as
 # an executable's srcDir outside the project, fails.
 shown=(--dev /dev --proc /proc)
 for d in /usr /bin /sbin /lib /lib32 /lib64 /libx32 /etc /opt /nix /sys /run/current-system; do
@@ -131,7 +132,7 @@ fi
 work=$(realpath "$(mktemp -d)")
 trap 'rm -rf "$work"' EXIT
 [[ $work != "$top" && $work != "$top"/* ]] || die "TMPDIR is inside the repository: point it elsewhere"
-mkdir "$work/tmp"
+mkdir -p "$work/head.own/tmp" "$work/base.own/tmp"
 # Mathlib's cache directory, as Mathlib's Cache/IO.lean picks it.
 if [[ -n ${MATHLIB_CACHE_DIR+x} ]]; then mcache=$MATHLIB_CACHE_DIR
 elif [[ -n ${XDG_CACHE_HOME+x} ]]; then mcache=$XDG_CACHE_HOME/mathlib
@@ -170,18 +171,20 @@ toolchain() {
 }
 
 # run <side> <command>...: run the command in the project directory of the copy $work/<side>, in
-# a sandbox that shows what $shown lists, read-only, and $work, where the copy takes the place of
-# the worktree, at $top. Only $work, and what $writable adds, can be written. Each side has a Lake cache of its own, empty at first, so
-# that neither build restores build files from the other or from earlier builds, and Lake
-# downloads no builds of packages.
+# a sandbox that shows what $shown lists, read-only, the copy, which takes the place of the
+# worktree, at $top, and $work/<side>.own, which holds the side's temporary files, its Lake cache
+# and its probe. Only these two, and what $writable adds, can be written. Neither side sees the
+# other's files, so neither build reuses what the other left, and Lake's cache starts empty, so
+# that no build restores build files from earlier builds, and Lake downloads no builds of
+# packages.
 run() {
   local side=$1 tc pin=()
   shift
   tc=$(toolchain "$side")
   [[ -z $tc ]] || { pin=(--setenv ELAN_TOOLCHAIN "$tc"); set -- elan run "$tc" "$@"; }
-  bwrap --die-with-parent "${shown[@]}" --bind "$work" "$work" \
-    --bind "$work/$side" "$top" "${writable[@]}" "${pin[@]}" --setenv TMPDIR "$work/tmp" \
-    --setenv LAKE_CACHE_DIR "$work/$side.lake-cache" --setenv LAKE_NO_CACHE true \
+  bwrap --die-with-parent "${shown[@]}" --bind "$work/$side.own" "$work/$side.own" \
+    --bind "$work/$side" "$top" "${writable[@]}" "${pin[@]}" --setenv TMPDIR "$work/$side.own/tmp" \
+    --setenv LAKE_CACHE_DIR "$work/$side.own/lake-cache" --setenv LAKE_NO_CACHE true \
     --chdir "$top/$prefix" "$@"
 }
 
@@ -281,8 +284,8 @@ probe() {
     echo "import $module"
     cat "$here/Surface.lean"
     printf '%s\n' "$@"
-  } >"$work/Probe.lean"
-  out=$(run "$side" lake env lean "$work/Probe.lean" 2>&1) || { printf '%s\n' "$out"; return 1; }
+  } >"$work/$side.own/Probe.lean"
+  out=$(run "$side" lake env lean "$work/$side.own/Probe.lean" 2>&1) || { printf '%s\n' "$out"; return 1; }
   grep -E $'^[TSXDMA]\t' <<<"$out" | root="$top/" awk -F'\t' -v OFS='\t' '
     { for (i = 2; i <= NF; i++) if (index($i, ENVIRON["root"]) == 1) $i = substr($i, length(ENVIRON["root"]) + 1); print }' >"$dest" || true
 }
@@ -296,7 +299,7 @@ err=$(prepare head HEAD) || die "$err
 Review the Lean changes by hand."
 log=$(run head lake --keep-toolchain build "+$challenge:olean" "+$solution:olean" 2>&1) || die "lake build failed at HEAD:
 $log
-The sandbox shows only the copy, the system's directories and the toolchain, so the build also fails when it reads files from anywhere else.
+The sandbox shows only the copy, the system's directories and the toolchain, so the build also fails when it needs files from anywhere else.
 Review the Lean changes by hand."
 # Again after the build, in case Lake set up packages then that the first check did not see.
 err=$(paths head HEAD) || die "$err
@@ -507,6 +510,15 @@ awk -F'\t' -v OFS='\t' -v permitted="$permitted" -v comparator="$comparator" '
       for (k = 1; k <= ndk; k++) printf "  On %s:\n%s", dkeys[k], dgroup[dkeys[k]]
     }
   }' "$work/axioms" "$work/b.c" "$work/h.c" "$work/b.s" "$work/h.s"
+
+# Code in a lakefile.lean that tries to read a file outside the project and goes on without it
+# builds something else in the sandbox than elsewhere, with no error.
+lakefiles=$({ git -C "$top" ls-tree -r --name-only HEAD; git -C "$top" ls-tree -r --name-only "$base"; } |
+  grep -E '(^|/)lakefile\.lean$' | sort -u | paste -sd' ') || true
+if [[ -n $lakefiles ]]; then
+  echo
+  echo "Lakefiles with code, at HEAD or $base: $lakefiles. The sandbox hides the files outside the project, so if this code reads one and goes on without it, the builds here differ from yours with no error: check that it reads none."
+fi
 
 if [[ -n $nobase ]]; then
   echo
