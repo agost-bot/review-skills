@@ -12,7 +12,7 @@ Claude opens every pull request as a draft, has [Codex](https://github.com/opena
 
 ## human-review
 
-When the agents' review is finished, Claude writes a "For human review" section into the PR body with what only you can decide, marks the pull request ready, and requests your review. codex-pr-review does this at its end.
+When the agents' review is finished, Claude writes a "For human review" section into the PR body with what only you can decide, marks the pull request ready, and requests your review. codex-pr-review does this at its end. If you ask for the section on its own, Claude marks the pull request ready and requests your review only when you say the agents' review is finished.
 
 - **Intent**: where the result departs from what you asked for, with your words quoted.
 - **One-way doors**: choices that are costly to undo after the merge, such as public names, data formats, weakened tests and new dependencies.

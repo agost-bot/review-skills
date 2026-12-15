@@ -1,6 +1,6 @@
 ---
 name: human-review
-description: Tell the person who reviews a pull request what only they can decide, in a "For human review" section of its body, then mark it ready and request their review. Use when the agents' review of a pull request is finished, as at the end of codex-pr-review, and when the user asks for a human review section.
+description: Tell the person who reviews a pull request what only they can decide, in a "For human review" section of its body, then, once the agents' review is finished, mark it ready and request their review. Use when the agents' review of a pull request is finished, as at the end of codex-pr-review, and when the user asks for a human review section.
 ---
 
 # Human review
@@ -11,7 +11,7 @@ When the agents have finished reviewing a pull request, a person still has to de
 - **One-way doors**: which choices are costly to undo after the merge?
 - **Lean statements**: in a Lean project, are the theorems what they want proved? The kernel checks that each proof proves its statement. Nothing checks that the statement says what the person meant.
 
-This skill writes those decisions into the pull request's body, marks the pull request ready, and requests the person's review. Invoking it authorizes you to edit the body, mark the pull request ready, request a review and comment. It changes no code. What the person answers is ordinary pull request work, after this skill ends.
+This skill writes those decisions into the pull request's body, then marks the pull request ready and requests the person's review, if the agents' review of its head is finished. Invoking it authorizes you to edit the body, mark the pull request ready, request a review and comment. It changes no code. What the person answers is ordinary pull request work, after this skill ends.
 
 Put the files the steps write in one scratch directory outside the repository.
 
@@ -103,6 +103,8 @@ Put the section into the body, with the head commit that the section and the Cod
 ```
 
 It replaces the section between its hidden markers, or adds it at the end. If the pull request's head has moved, it stops: the new commits have had no agents' review. Then go back to codex-pr-review for another round, which ends with this skill again, or tell the user if you run this skill on its own. If the body also has an older "For human review" section without markers that an agent wrote, move its open items into yours and delete it.
+
+Mark the pull request ready and request the review only when the agents' review of its head is finished: you came here at the end of codex-pr-review, or the user told you the review is finished. Otherwise stop here, and tell the user that the section is in the body and that the pull request stays as it is until the agents' review of its head is finished, as at the end of codex-pr-review.
 
 Right before you mark the pull request ready, check again that `gh pr view <pr-url> --json headRefOid` is the full head SHA that you passed to the script: if not, go back as above. If the pull request is a draft, run `gh pr ready <pr-url>`. Then request the review of the requester, if you know their GitHub login, or else of the repository's owner, with `gh pr edit <pr-url> --add-reviewer <login>`. If neither is a person you can name, because the owner is an organization, ask the user whom to request. This also asks again when they have reviewed before. If GitHub refuses because your account cannot request reviews in this repository, post a comment that mentions them instead: `@<login> This pull request is ready for your review: <n> decisions in "For human review".` Skip the request when that person is the pull request's author.
 
