@@ -21,13 +21,14 @@ definitions and the constructors of inductive types, to the end, but not through
   is its module.
 * `M <theorem>` if the theorem does not exist.
 
-A fingerprint is a hash of what Lean made of a declaration: its type, the body of a definition,
-the constructors of an inductive type, and the same for each declaration that Lean made and
-that it uses, such as a matcher or a `where` helper, to the end. Names of bound variables and
-binder kinds are left out, and so are proofs, which Lean keeps in theorems of their own. The
-constructors, recursors, `casesOn` and the like, `noConfusion` and projections of an inductive
-type count toward the type only, because the type decides them. A statement's fingerprint
-covers its type in the same way.
+A fingerprint is a hash of what Lean made of a declaration: its type, the body of a definition
+or of an `opaque` declaration, the constructors of an inductive type with the order of a
+structure's fields, and the same for each declaration that Lean made and that it uses, such as
+a matcher or a `where` helper, to the end. Names of bound variables and binder kinds are left
+out, and so are the proofs of theorems. A proof inside the body of a definition counts, unless
+Lean moved it into a theorem of its own. The constructors, recursors, `casesOn` and the like,
+`noConfusion` and projections of an inductive type count toward the type only, because the type
+decides them. A statement's fingerprint covers its type in the same way.
 
 `#human_review_axioms T` prints `A <theorem> <axiom>` for each axiom that `T` depends on, or
 `M <theorem>` if `T` does not exist.
@@ -35,11 +36,13 @@ covers its type in the same way.
 
 namespace HumanReview
 
-/-- The constants that a declaration's meaning uses: the type, the body of a definition and the
-constructors of an inductive type. A theorem's proof does not change what it means. -/
+/-- The constants that a declaration's meaning uses: the type, the body of a definition or of
+an `opaque` declaration, which `#eval` and `native_decide` run, and the constructors of an
+inductive type. A theorem's proof does not change what it means. -/
 def uses (env : Environment) (c : Name) : List Name :=
   match env.find? c with
   | some (.defnInfo d) => d.type.getUsedConstants.toList ++ d.value.getUsedConstants.toList
+  | some (.opaqueInfo d) => d.type.getUsedConstants.toList ++ d.value.getUsedConstants.toList
   | some (.inductInfo i) =>
     i.type.getUsedConstants.toList ++ i.ctors.flatMap fun k =>
       match env.find? k with
@@ -116,7 +119,8 @@ partial def exprHash (e : Expr) : HashM UInt64 := do
     | .forallE _ t b _ => return mixHash 8 (mixHash (← exprHash t) (← exprHash b))
     | .letE _ t v b _ =>
       return mixHash 9 (mixHash (← exprHash t) (mixHash (← exprHash v) (← exprHash b)))
-    | .lit (.natVal n) => pure <| mixHash 10 (hash n)
+    -- `hash` of a `Nat` keeps only its last 64 bits.
+    | .lit (.natVal n) => pure <| mixHash 10 (hash (toString n))
     | .lit (.strVal s) => pure <| mixHash 11 (hash s)
     | .mdata _ b => exprHash b
     | .proj s i b => return mixHash 12 (mixHash (hash s) (mixHash (hash i) (← exprHash b)))
@@ -124,7 +128,8 @@ partial def exprHash (e : Expr) : HashM UInt64 := do
   return h
 
 /-- A hash of the declaration `c` alone: its kind, universe names, type, the body of a definition
-and the constructors of an inductive type. -/
+and the constructors of an inductive type, with the names of a structure's fields in order,
+which decide what each projection returns. -/
 def constHash (env : Environment) (c : Name) : HashM UInt64 := do
   let some ci := env.find? c | return 0
   let mut h := mixHash (hash (kind ci)) (hash ci.levelParams)
@@ -136,6 +141,9 @@ def constHash (env : Environment) (c : Name) : HashM UInt64 := do
     for k in i.ctors do
       if let some ck := env.find? k then
         h := mixHash h (mixHash (hash k) (← exprHash ck.type))
+    if let some info := getStructureInfo? env c then
+      for f in info.fieldNames do
+        h := mixHash h (hash f)
   | _ => pure ()
   return h
 

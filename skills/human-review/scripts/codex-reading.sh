@@ -21,7 +21,7 @@ prompt="Read these Lean theorems as a careful reviewer who does not know what an
 
 $theorems
 
-They are main theorems of the Lean project in the current directory. The file $table lists, for each theorem, the declarations that its statement depends on, to the end: its trusted surface. Its columns, separated by tabs, are the theorem, the kind, the name, the file, the first line, the last line, and how the declaration changed in the latest change ("left" means that the theorem no longer depends on it). Read each statement and the declarations on its surface in the source files.
+They are main theorems of the Lean project in the current directory. The file $table lists each theorem and the declarations that its statement depends on, to the end: its trusted surface. Its columns, separated by tabs, are the theorem, the kind, the name, the file, the first line, the last line, and how the declaration changed in the latest change ("left" means that the theorem no longer depends on it). Read each statement and the declarations on its surface in the source files.
 
 For each theorem, write four short parts, in plain words for a reader who does not know Lean:
 - Promises: what the theorem guarantees.

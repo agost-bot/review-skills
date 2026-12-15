@@ -16,7 +16,7 @@ When the agents' review is finished, Claude writes a "For human review" section 
 
 - **Intent**: where the result departs from what you asked for, with your words quoted.
 - **One-way doors**: choices that are costly to undo after the merge, such as public names, data formats, weakened tests and new dependencies.
-- **Lean statements**: in a Lean project, each main theorem whose meaning changed, however easy the change is to undo. A script builds the base commit and the head, and compares what Lean made of each statement and of each declaration it depends on, to the end, so an edit counts wherever it is if it changes what a theorem means, and an edit to a proof does not. A second Codex run reads the changed theorems without seeing your request, to catch statements that say less than they seem to.
+- **Lean statements**: in a Lean project, each main theorem whose meaning changed, however easy the change is to undo. A script builds the base commit and the head, and compares what Lean made of each statement and of each declaration it depends on, to the end, so an edit counts wherever it is if it changes what a theorem means, and an edit to a theorem's proof does not. A second Codex run reads the changed theorems without seeing your request, to catch statements that say less than they seem to.
 - **Only you can do**: actions such as repository settings and secrets.
 
 Each item is a numbered question that you can decide from the item alone. Codex checks the section for missed decisions, wrong items and items that send you elsewhere. If Claude's account cannot request reviews in the repository, it mentions you in a comment instead.
@@ -32,7 +32,7 @@ In Claude Code:
 
 Or copy both folders in `skills/` to `~/.claude/skills/`.
 
-You need `jq`, `gh` and an up-to-date `codex`, both logged in. For Lean projects, human-review also needs `lake`, and it builds the base commit in a temporary copy, which starts from the head's build files. Pings reach your phone only if Remote Control is connected.
+You need `jq`, `gh` and an up-to-date `codex`, both logged in. For Lean projects, human-review also needs `lake`, and it builds the base commit from scratch in a temporary copy. Pings reach your phone only if Remote Control is connected.
 
 ## Security
 

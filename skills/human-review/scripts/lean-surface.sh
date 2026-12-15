@@ -18,15 +18,16 @@
 # the module that declares the main theorems and their full names: the script prints the axioms
 # beyond propext, Classical.choice and Quot.sound.
 #
-# <table.tsv> gets every declaration of this workspace on every surface, one per line:
+# <table.tsv> gets each main theorem and every declaration of this workspace on its surface,
+# one per line:
 #   theorem, kind, name, file, first line, last line, change since <base-commit>
-# The change is "no", "changed", "joined" (on this surface at HEAD only), "left" (on this
-# surface at <base-commit> only, with the file and lines of <base-commit>) or "unknown" (when
-# <base-commit> did not build).
+# The change is "no", "changed", "new" (a main theorem that was not there), "joined" (on this
+# surface at HEAD only), "left" (on this surface at <base-commit> only, with the file and lines
+# of <base-commit>) or "unknown" (when <base-commit> did not build).
 #
-# The copy of <base-commit> starts with HEAD's .lake/build, so that Lake rebuilds only what
-# changed, and uses HEAD's .lake/packages if lake-manifest.json is the same at both commits.
-# Otherwise Lake fetches the packages of <base-commit>, which can take long.
+# Lake builds the copy of <base-commit> from scratch. It uses HEAD's .lake/packages if
+# lean-toolchain and lake-manifest.json are the same at both commits; otherwise Lake fetches the
+# packages of <base-commit>, which can take long.
 set -euo pipefail
 
 die() { echo "lean-surface.sh: $*" >&2; exit 1; }
@@ -115,26 +116,30 @@ btop=$(realpath "$btop")
 GIT_INDEX_FILE=$work/index git -C "$top" read-tree "$base"
 GIT_INDEX_FILE=$work/index git -C "$top" checkout-index -a --prefix="$btop/"
 bdir=$btop/$prefix
+# Lake builds the copy from scratch: it does not track every file that a module reads, such as
+# one that `include_str` reads, so HEAD's build files could hide a change. The copy shares HEAD's
+# packages only when the same toolchain builds the same revisions of them.
 nobase=
 if [[ -f $bdir/lakefile.toml || -f $bdir/lakefile.lean ]]; then
   mkdir -p "$bdir/.lake"
-  [[ ! -d .lake/build ]] || cp -a .lake/build "$bdir/.lake/"
   if [[ -d .lake/packages ]]; then
-    if cmp -s lake-manifest.json "$bdir/lake-manifest.json"; then
+    if cmp -s lean-toolchain "$bdir/lean-toolchain" && cmp -s lake-manifest.json "$bdir/lake-manifest.json"; then
       ln -s "$PWD/.lake/packages" "$bdir/.lake/packages"
     else
-      echo "lean-surface.sh: lake-manifest.json differs at $base, so Lake fetches its packages" >&2
+      echo "lean-surface.sh: lean-toolchain or lake-manifest.json differs at $base, so Lake fetches the packages of $base into the copy, which can take long" >&2
     fi
   fi
   cmp -s lean-toolchain "$bdir/lean-toolchain" ||
-    echo "lean-surface.sh: lean-toolchain differs at $base, so elan may fetch it, and Lake builds it all" >&2
-  nobase=$(cd "$bdir" && lake build "+$base_challenge:olean" "+$base_solution:olean" 2>&1) && nobase=
-  if [[ -z $nobase ]]; then
-    nobase=$(probe "$bdir" "$btop" "$base_challenge" "$work/b.c" "$surface") &&
-      { [[ $roles == c ]] || nobase=$(probe "$bdir" "$btop" "$base_solution" "$work/b.s" "$surface"); } && nobase=
+    echo "lean-surface.sh: lean-toolchain differs at $base, so elan may fetch it" >&2
+  if ! (cd "$bdir" && lake build "+$base_challenge:olean" "+$base_solution:olean") >"$work/base.log" 2>&1; then
+    nobase=1
+  elif ! probe "$bdir" "$btop" "$base_challenge" "$work/b.c" "$surface" >"$work/base.log" ||
+    { [[ $roles != c ]] && ! probe "$bdir" "$btop" "$base_solution" "$work/b.s" "$surface" >"$work/base.log"; }; then
+    nobase=1
   fi
 else
-  nobase="no lakefile in ${prefix:-the top directory} at $base"
+  nobase=1
+  echo "no lakefile in ${prefix:-the top directory} at $base" >"$work/base.log"
 fi
 [[ -z $nobase ]] || : >"$work/b.c" >"$work/b.s"
 [[ $roles != c ]] || : >"$work/h.s" >"$work/b.s"
@@ -156,6 +161,7 @@ awk -F'\t' -v OFS='\t' -v permitted="$permitted" -v comparator="$comparator" '
   $1 == "T" {
     if (side == "h" && role == "c") order[++nt] = $2
     present[side, role, $2] = 1; tfp[side, role, $2] = $6; loc[side, role, $2] = $3 ":" $4 "-" $5
+    tinfo[side, role, $2] = $7 "\t" $2 "\t" $3 "\t" $4 "\t" $5
     if (side == "h" && $7 != "theorem") notthm[$2] = notthm[$2] "; a " $7 ", not a theorem" (role == "s" ? ", in the solution module" : "")
     next
   }
@@ -197,8 +203,9 @@ awk -F'\t' -v OFS='\t' -v permitted="$permitted" -v comparator="$comparator" '
     return "        at " ENVIRON["base"] ":" sa "\n        at HEAD:" sb "\n"
   }
   function row(t, sd, r, k, s,   f, key) {
-    if (own[sd, r, k] != 1) return
-    split(info[sd, r, k], f, "\t")
+    if (k == "") split(tinfo[sd, r, t], f, "\t")
+    else if (own[sd, r, k] != 1) return
+    else split(info[sd, r, k], f, "\t")
     key = t SUBSEP k SUBSEP f[3]
     if (key in rowdone) return
     rowdone[key] = 1
@@ -213,6 +220,15 @@ awk -F'\t' -v OFS='\t' -v permitted="$permitted" -v comparator="$comparator" '
       for (j = 1; j <= nr; j++) {
         r = roles[j]
         if (!present["h", r, t]) continue
+        # A theorem that the solution module has only since <base-commit>, while the challenge
+        # module had it: what it depends on in the solution module counts where it differs from
+        # the challenge module, as the implementation of a definition_names entry does.
+        snew = r == "s" && !nobase && !present["b", "s", t] && present["b", "c", t]
+        if (snew) {
+          news[t] = 1
+          if (tfp["h", "s", t] != tfp["h", "c", t]) stmtc[t, "s"] = 1
+        }
+        row(t, "h", r, "", nobase ? "unknown" : !present["b", r, t] ? "new" : tfp["b", r, t] != tfp["h", r, t] ? "changed" : "no")
         for (n = 1; n <= kn["h", r, t]; n++) {
           k = kl["h", r, t, n]
           if (own["h", r, k] == 1 && !((t, k) in ownseen)) { ownseen[t, k] = 1; count[t]++ }
@@ -222,6 +238,8 @@ awk -F'\t' -v OFS='\t' -v permitted="$permitted" -v comparator="$comparator" '
           row(t, "h", r, k, s)
           # On a new theorem every declaration joined, which says nothing.
           if (s == "changed" || (s == "joined" && present["b", r, t])) note(t, r, k, s, "h")
+          else if (s == "joined" && snew && (!(("h", "c", t, k) in fp) || fp["h", "c", t, k] != fp["h", "s", t, k]))
+            note(t, r, k, s, "h")
         }
         if (!present["b", r, t]) continue
         if (tfp["b", r, t] != tfp["h", r, t]) stmtc[t, r] = 1
@@ -240,6 +258,7 @@ awk -F'\t' -v OFS='\t' -v permitted="$permitted" -v comparator="$comparator" '
       if (!(t in missing)) {
         if (nobase) s = s "; not compared, because " ENVIRON["base"] " did not build (see the end)"
         else if (!present["b", "c", t]) s = s "; new: not at " ENVIRON["base"]
+        else if (t in news) s = s "; new in the solution module: not there at " ENVIRON["base"]
         if ((t, "c") in stmtc) s = s "; statement changed" (((t, "s") in stmtc) ? ", in both modules" : "")
         else if ((t, "s") in stmtc) s = s "; statement changed in the solution module"
         if (nchg[t] + njoin[t] + nleft[t] > 0)
@@ -300,7 +319,7 @@ awk -F'\t' -v OFS='\t' -v permitted="$permitted" -v comparator="$comparator" '
 if [[ -n $nobase ]]; then
   echo
   echo "$base did not build, so nothing was compared: read each statement and its surface. The last lines of the build:"
-  tail -n 15 <<<"$nobase"
+  tail -n 15 "$work/base.log"
 fi
 if [[ -n $made ]]; then
   echo
