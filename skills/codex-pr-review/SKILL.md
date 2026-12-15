@@ -13,6 +13,8 @@ Invoking this skill authorizes you to push commits to the pull request's branch,
 
 Open the pull request with `gh pr create --draft`. If it already exists and is not a draft, run `gh pr ready <pr-url> --undo`.
 
+The body has a short **Assumptions** section, which Codex rates its findings against. It says what is trusted, for example that the agents run in VMs and that the projects they work on are not hostile, and what is out of scope. Take the assumptions from the user's words and from the repository's documentation. If the pull request already exists, add the section to its body. During the review, change the section only when the user tells you to.
+
 ## 2. Run a round
 
 Commit and push the pull request's work. If the worktree also holds changes that do not belong to the pull request, ask the user what to do with them.
@@ -37,7 +39,7 @@ Check each finding against the code, or the PR body, before you decide whether y
 
 | Finding | You agree | You disagree |
 | --- | --- | --- |
-| P0 or P1, any round | Fix it | Ask the user |
+| P0 or P1, any round | Fix it, unless it is in the area of an earlier fix: then ask the user | Ask the user |
 | P2 or P3, round 1 | Fix it | Decline it |
 | P2 or P3, round 2 onwards | Leave it, unless it says that a round 1 fix is incomplete or wrong: then finish that fix | Decline it |
 
@@ -47,13 +49,19 @@ Then post one comment on the pull request for the round: the reviewed commit, th
 
 ### Ask the user
 
-Ask when you disagree with a P0 or P1, and when the same P0 or P1 is still there after two fixes. First finish the rest of the round, so that only this decision is open. Then ping the user on their phone with the `PushNotification` tool (load it with `ToolSearch` if it is deferred), naming the pull request and the decision. End your turn with the finding, Codex's argument and yours. Once the user has ruled on a finding, it is settled: record the ruling in a comment, and follow it if Codex raises the finding again.
+Ask when you disagree with a P0 or P1, for example because it matters only when an assumption in the PR body fails.
+
+Also ask before you fix a P0 or P1 that is in the same area as a fix from an earlier round and is the same kind of problem: another case of it, or a case that the fix missed. For example, round 3 made a build ignore one file outside its commit, and round 4 finds another file outside the commit that the build reads. Ask whether that area is in scope, and say what going further costs: the code that the fix adds, and the cases that are likely to follow. If the user rules the area out of scope, add it to the Assumptions section, so that Codex rates later findings there at most P2.
+
+First finish the rest of the round, so that only this decision is open. Then ping the user on their phone with the `PushNotification` tool (load it with `ToolSearch` if it is deferred), naming the pull request and the decision. End your turn with the finding and what the user needs to decide it: for a disagreement, Codex's argument and yours; for an area, its earlier fixes and the cost of going further. Once the user has ruled on a finding, it is settled: record the ruling in a comment, and follow it if Codex raises the finding again. A ruling on an area covers the later findings in it.
 
 ## 4. Repeat or finish
 
-Run another round if this round fixed a P0 or P1, or if it was round 1 and you fixed anything. There is no limit on the number of rounds.
+Run another round if this round fixed a P0 or P1, or if it was round 1 and you fixed anything.
 
-Otherwise the review is finished, provided that no question to the user is open. Check that nobody else changed the pull request since the last commit that Codex reviewed:
+Count the rounds that found a P0 or P1 that no earlier round raised. When that count reaches 5, ask the user before you run another round, as in "Ask the user". Summarize what those rounds changed: one line per round, with its P0 and P1 findings and what their fixes changed. If the user says to go on, ask again when the count reaches 10, 15 and so on. If the user says to stop, run no more rounds.
+
+When no round is left to run, the review is finished, provided that no question to the user is open. Check that nobody else changed the pull request since the last commit that Codex reviewed:
 
 - The pull request's head on GitHub is your local `HEAD`.
 - `HEAD` still contains the reviewed commit: `git merge-base --is-ancestor <reviewed-sha> HEAD` succeeds.

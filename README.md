@@ -9,6 +9,8 @@ Claude opens every pull request as a draft, has [Codex](https://github.com/opena
 - Codex uses its own `review-agent` skill, its most capable model and `xhigh` effort. It reads the PR body and the whole discussion with `gh`, and it can run code and tests.
 - Round 1 fixes every finding that Claude agrees with. Later rounds fix only P0 and P1 findings, and round 1 fixes that turned out incomplete or wrong.
 - If Claude disagrees with a P0 or P1, it pings you and waits. It declines a P2 or P3 by itself, and gives the reason in a comment on the pull request.
+- The PR body has an Assumptions section: what is trusted and what is out of scope. Codex rates a finding that needs an assumption to fail at most P2.
+- Claude also asks you before it fixes a P0 or P1 in the same area as an earlier fix, and after every 5 rounds that found a new P0 or P1.
 
 ### Install
 
