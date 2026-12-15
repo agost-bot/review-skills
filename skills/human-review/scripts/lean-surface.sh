@@ -39,18 +39,26 @@ set -euo pipefail
 
 die() { echo "lean-surface.sh: $*" >&2; exit 1; }
 
+command -v elan >/dev/null || die "elan is missing: the script needs it to build each commit with its own toolchain"
 # Inside `lake env`, these pin Lake, Lean and the toolchain of the project there. Clear them, and
-# the toolchain directories in PATH and LD_LIBRARY_PATH, so that elan picks each copy's toolchain.
+# drop the directories of a toolchain from PATH and LD_LIBRARY_PATH, so that `lake` and `lean` are
+# elan's and each copy loads its own toolchain's libraries. The script also runs Lake through
+# `elan run` with each copy's toolchain.
 unset ELAN_TOOLCHAIN LAKE LAKE_HOME LAKE_CONFIG LAKE_OVERRIDE_LEAN LAKE_ARTIFACT_CACHE \
   LAKE_RESTORE_ARTIFACTS LAKE_CACHE_KEY LAKE_CACHE_SERVICE LAKE_CACHE_ARTIFACT_ENDPOINT \
   LAKE_CACHE_REVISION_ENDPOINT LEAN LEAN_AR LEAN_CC LEAN_GITHASH LEAN_PATH LEAN_SRC_PATH LEAN_SYSROOT
 toolchains=$(realpath -m -- "${ELAN_HOME:-$HOME/.elan}/toolchains")
-# untoolchained <list>: the list without the directories under $toolchains.
+# untoolchained <list>: the list without the directories under $toolchains, the directories with
+# a `lean` or `lake` that is not elan's, and those with Lean's shared library. A toolchain that
+# `elan toolchain link` added lies outside $toolchains.
 untoolchained() {
-  local d out=
+  local d l out=
   IFS=: read -ra ds <<<"$1"
   for d in "${ds[@]}"; do
-    [[ $(realpath -m -- "${d:-.}") == "$toolchains"/* ]] || out+=${out:+:}$d
+    l=$(compgen -G "${d:-.}/libleanshared*" | head -n1) || true
+    [[ $(realpath -m -- "${d:-.}") == "$toolchains"/* || -n $l ]] && continue
+    [[ ( -e ${d:-.}/lean || -e ${d:-.}/lake ) && ! -e ${d:-.}/elan ]] && continue
+    out+=${out:+:}$d
   done
   printf '%s' "$out"
 }
@@ -126,7 +134,7 @@ copy() {
 
 # toolchain <side>: the toolchain that the copy's lean-toolchain names, if it has one. elan would
 # prefer a directory override of the worktree's path, where the copy sits in the sandbox, so the
-# script pins the toolchain with ELAN_TOOLCHAIN.
+# script runs Lake through `elan run` with this toolchain, which also sets ELAN_TOOLCHAIN.
 toolchain() {
   local d=$work/$1/$prefix
   d=${d%/}
@@ -149,7 +157,7 @@ run() {
   local side=$1 tc pin=()
   shift
   tc=$(toolchain "$side")
-  [[ -z $tc ]] || pin=(--setenv ELAN_TOOLCHAIN "$tc")
+  [[ -z $tc ]] || { pin=(--setenv ELAN_TOOLCHAIN "$tc"); set -- elan run "$tc" "$@"; }
   bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc --bind "$work" "$work" \
     --bind "$work/$side" "$top" "${writable[@]}" "${pin[@]}" --setenv TMPDIR "$work/tmp" \
     --setenv LAKE_CACHE_DIR "$work/$side.lake-cache" --setenv LAKE_NO_CACHE true \
@@ -226,7 +234,11 @@ prepare() {
   local side=$1 dir=$work/$1/$prefix
   links "$side" "$2" || return 1
   # elan installs the toolchain, outside the sandbox.
-  (cd "$dir" && ELAN_TOOLCHAIN=$(toolchain "$side") && export ELAN_TOOLCHAIN && lake --version) >/dev/null 2>&1 || true
+  local tc
+  tc=$(toolchain "$side")
+  if [[ -n $tc ]]; then
+    (cd "$dir" && elan run --install "$tc" lake --version) >/dev/null 2>&1 || true
+  fi
   packages "$side" "$2"
   paths "$side" "$2" || return 1
   if jq -e '(.packages // [])[] | select(.name == "mathlib")' "$dir/lake-manifest.json" >/dev/null 2>&1; then
