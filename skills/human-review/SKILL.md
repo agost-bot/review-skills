@@ -1,0 +1,67 @@
+---
+name: human-review
+description: Tell the person who reviews a pull request what only they can decide, in a "For human review" section of its body, then, once the agents' review is finished, mark it ready and request their review. Use when the agents' review of a pull request is finished, as at the end of codex-pr-review, and when the user asks for a human review section.
+---
+
+# Human review
+
+When the agents have finished reviewing a pull request, a person still has to decide what no agent can settle for them:
+
+- **Intent**: does the result match what they asked for?
+- **One-way doors**: which choices are costly to undo after the merge?
+
+This skill writes those decisions into the pull request's body, then marks the pull request ready and requests the person's review, if the agents' review of its head is finished. Invoking it authorizes you to edit the body, mark the pull request ready, request a review and comment. It changes no code. What the person answers is ordinary pull request work, after this skill ends.
+
+Put the files the steps write in one scratch directory outside the repository.
+
+## 1. Collect the intent
+
+The **requester** is the person whose request started the work. Quote their words exactly: the request, every later change of direction, and every decision they made, wherever they wrote it (your conversation with them, the PR body, linked issues, comments and reviews). Write the quotes to `requests.md`, each with where it came from. If you did not work with the requester, take the request from the pull request and its linked issues, and say so in the section.
+
+Codex reads `requests.md`, and the section is public wherever the pull request is. So in a quote from a private conversation, replace secrets, personal data and confidential details with a short summary in brackets before you write it to `requests.md`.
+
+Done when every message of the requester that bears on the pull request is in `requests.md`.
+
+## 2. Write the section
+
+Write `section.md`. It opens with `## For human review` and the line `For commit <short head sha>.`. Then come these groups, in this order, each under a `###` heading and only when it has items. Number the items across all groups, so the person can answer "3: yes".
+
+1. **Intent**: each place where the result departs from the request: an ambiguity resolved one way, work nobody asked for, or something asked for and left out. Quote the part of the request the item is about.
+2. **One-way doors**: choices that are costly to undo after the merge, the costliest first: public names, APIs and config keys; data formats and saved data; changes to a specification; deleted or weakened tests and checks; new dependencies, permissions or trust; and actions taken outside the diff, such as posts, releases or deletions.
+3. **Only you can do**: actions that only a person can take, such as changing a repository setting, adding a secret, or telling someone.
+
+Each item is a numbered, bold question that the person can answer by quoting it. It is **self-contained**: everything the decision needs is in the item, so the person never has to put it together from the rest of the body, comments, issues or documents. Quote or summarize what the decision needs from those, say what was chosen, what the other option was, and why it is costly to undo. Say only what the decision needs, in plain paragraphs. Links are evidence, never a step the person needs: pin them to the head commit (`https://<host>/<repo>/blob/<head-sha>/<file>#L<first>-L<last>`).
+
+A decision the requester already made is settled, so it is no item. Choices that are easy to undo, style, and gaps in testing belong elsewhere.
+
+If nothing qualifies, write the section anyway: `Nothing to decide.`, the quoted request, and one sentence on why nothing qualifies.
+
+## 3. Check it with Codex
+
+Run the check in the background, from the checkout of the pull request at its pushed head:
+
+```bash
+<directory of this skill>/scripts/codex-check.sh <pr-url> <section.md> <requests.md> <check.md>
+```
+
+Codex gets the diff, the section and the quotes, reads the whole pull request, and reports what the section misses, what it gets wrong, and which items are not self-contained. It may run code in your worktree: when it exits, remove what its log, `<check.md>.log`, shows it made, and keep any other change.
+
+Wait for the check. Check each point against the code and the request. Then add the missed items you agree with, fix the wrong items, and complete the items that are not self-contained. The check runs once; this is not a loop.
+
+Done when you have applied every point of the check, or rejected it with a reason you can show from the code or the request.
+
+## 4. Publish
+
+Put the section into the body, with the head commit that the section and the Codex check are about:
+
+```bash
+<directory of this skill>/scripts/put-section.sh <pr-url> <head-sha> <section.md>
+```
+
+It replaces the section between its hidden markers, or adds it at the end. If the pull request's head has moved, it stops: the new commits have had no agents' review. Then go back to codex-pr-review for another round, which ends with this skill again, or tell the user if you run this skill on its own. If the body also has an older "For human review" section without markers that an agent wrote, move its open items into yours and delete it.
+
+Mark the pull request ready and request the review only when the agents' review of its head is finished: you came here at the end of codex-pr-review, or the user told you the review is finished. Otherwise stop here, and tell the user that the section is in the body and that the pull request stays as it is until the agents' review of its head is finished, as at the end of codex-pr-review.
+
+Right before you mark the pull request ready, check again that `gh pr view <pr-url> --json headRefOid` is the full head SHA that you passed to the script: if not, go back as above. If the pull request is a draft, run `gh pr ready <pr-url>`. Then request the review of the requester, if you know their GitHub login, or else of the repository's owner, with `gh pr edit <pr-url> --add-reviewer <login>`. If neither is a person you can name, because the owner is an organization, ask the user whom to request. This also asks again when they have reviewed before. If GitHub refuses because your account cannot request reviews in this repository, post a comment that mentions them instead: `@<login> This pull request is ready for your review: <n> decisions in "For human review".` Skip the request when that person is the pull request's author.
+
+Tell the user how many items each group has, and whom you asked to review. If you had to comment instead of requesting the review, add that triage access for your account would let you request reviews.

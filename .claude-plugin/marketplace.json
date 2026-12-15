@@ -8,7 +8,7 @@
     {
       "name": "review-skills",
       "source": "./",
-      "description": "Codex reviews a pull request and the agent fixes the findings, round by round, until no P0 or P1 is left"
+      "description": "Codex reviews a pull request and the agent fixes the findings, round by round, until no P0 or P1 is left. Then the agent tells the person what is left for them to decide."
     }
   ]
 }

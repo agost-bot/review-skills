@@ -1,7 +1,7 @@
 {
   "name": "review-skills",
-  "version": "0.2.0",
-  "description": "Skills that make agents get their work reviewed. codex-pr-review: Codex reviews a pull request and the agent fixes the findings.",
+  "version": "0.3.0",
+  "description": "Skills that make agents get their work reviewed. codex-pr-review: Codex reviews a pull request and the agent fixes the findings. human-review: the agent tells the person what is left for them to decide.",
   "author": {
     "name": "Agost Biro"
   },
