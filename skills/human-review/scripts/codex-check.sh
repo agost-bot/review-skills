@@ -67,7 +67,13 @@ codex exec --model "$model" -c model_reasoning_effort=xhigh \
 got=$(grep -m1 -o 'Read: PR body, .*' "$out" | sed 's/[^a-z0-9]*$//') || true
 [[ $got == "Read: PR body, $expected" ]] ||
   die "codex did not read the whole pull request: it says '${got:-nothing}', not 'Read: PR body, $expected'. Run the check again"
-for h in Missed Wrong 'Not self-contained'; do
-  grep -q "$h" "$out" || die "codex's answer has no '$h' heading: see $out. Run the check again"
-done
+# The three headings start lines of their own, in order, and each has an answer under it.
+awk '
+  { t = $0; sub(/^[[:space:]#*_0-9.)]*/, "", t) }
+  h == 0 && t ~ /^Missed/ { h = 1; next }
+  h == 1 && t ~ /^Wrong/ { if (!body) bad = 1; h = 2; body = 0; next }
+  h == 2 && t ~ /^Not self-contained/ { if (!body) bad = 1; h = 3; body = 0; next }
+  h > 0 && /[^[:space:]]/ { body = 1 }
+  END { exit bad || !(h == 3 && body) }' "$out" ||
+  die "codex's answer does not have the headings Missed, Wrong and Not self-contained, each with an answer: see $out. Run the check again"
 echo "Answer:     $out"
