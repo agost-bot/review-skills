@@ -32,7 +32,7 @@ In Claude Code:
 
 Or copy both folders in `skills/` to `~/.claude/skills/`.
 
-You need `jq`, `gh` and an up-to-date `codex`, both logged in. For Lean projects, human-review also needs `lake`, and it builds the base commit and the head from scratch, in temporary copies that each hold their own copy of the project's packages. Pings reach your phone only if Remote Control is connected.
+You need `jq`, `gh` and an up-to-date `codex`, both logged in. For Lean projects, human-review also needs `lake`, and it builds the base commit and the head from scratch, in temporary copies. Each copy clones the project's git packages and builds them from source, except Mathlib, whose build files it fetches with `lake exe cache get`. Pings reach your phone only if Remote Control is connected.
 
 ## Security
 

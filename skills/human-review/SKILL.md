@@ -46,7 +46,7 @@ Without `comparator.json`, give the module that declares the main theorems and t
 - each statement that changed, before and after, as Lean prints it with every `variable` filled in, or the words that differ when an implicit argument or an instance changed, or a note when the change is in a declaration without a line of its own;
 - the declarations that changed, joined a surface or left one, grouped by the main theorems they are on, and apart from them the changed declarations of the toolchain or packages.
 
-`<table.tsv>` gets each main theorem and every declaration on its surface. If the merge base does not build, the script says so and compares nothing: read each statement and its surface yourself.
+`<table.tsv>` gets each main theorem and every declaration on its surface. If the merge base does not build, the script says so and compares nothing: read each statement and its surface yourself. Do the same if the script stops because a package directory or a path package lies outside the project, where a build of a copy would change the original.
 
 Each of these is a **Lean change**:
 

@@ -25,10 +25,11 @@
 # surface at HEAD only), "left" (on this surface at <base-commit> only, with the file and lines
 # of <base-commit>) or "unknown" (when <base-commit> did not build).
 #
-# Each copy gets its own copy of each git package from the worktree's packages, when the
-# worktree's checkout of it is at the revision that the copy's lake-manifest.json pins and has no
-# change of its own; Lake fetches the others into the copy, which can take long. The worktree and
-# its packages stay as they are.
+# Each copy clones the git packages that its lake-manifest.json pins from the worktree's
+# checkouts of them, sources only, or Lake fetches them, and builds them from scratch, except for
+# Mathlib, whose build files `lake exe cache get` fetches. The script stops if a package
+# directory or a path package lies outside the project. The worktree and its packages stay as
+# they are.
 set -euo pipefail
 
 die() { echo "lean-surface.sh: $*" >&2; exit 1; }
@@ -90,27 +91,55 @@ copy() {
     echo "$root"
 }
 
-# packages <project dir> <commit>: give the copy its own copy of each git package that its
-# lake-manifest.json pins, from the worktree's packages, when the worktree's checkout of the
-# package is at the pinned revision and has no change of its own. Lake fetches the others, and
-# path packages come from the copy itself. The copy's build never touches the worktree's
-# packages.
+# inside <project dir> <commit>: stop unless Lake keeps the copy's packages inside the copy. A
+# package directory or a path package given by an absolute path, or one that leaves the project,
+# would let the copy's build change the worktree's files.
+inside() {
+  local d
+  if [[ -f $1/lakefile.lean ]] && grep -qE 'packagesDir|from[[:space:]]+"/' "$1/lakefile.lean"; then
+    die "lakefile.lean at $2 sets packagesDir or requires a package by an absolute path, which the script cannot check: review the Lean changes by hand"
+  fi
+  while IFS= read -r d; do
+    [[ $d != /* && /$d/ != */../* ]] ||
+      die "a package directory at $2 is $d, outside the project, so a build of the copy would change it: review the Lean changes by hand"
+  done < <(jq -r '.packagesDir // empty' "$1/lake-manifest.json" 2>/dev/null
+    sed -n 's/^[[:space:]]*packagesDir[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$1/lakefile.toml" 2>/dev/null)
+  while IFS= read -r d; do
+    [[ $d != /* ]] ||
+      die "a path package at $2 is $d, outside the project, so a build of the copy would change it: review the Lean changes by hand"
+  done < <(jq -r '(.packages // [])[] | select(.type == "path") | .dir' "$1/lake-manifest.json" 2>/dev/null
+    sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$1/lakefile.toml" 2>/dev/null)
+}
+
+# packages <project dir> <commit>: clone each git package that the copy's lake-manifest.json pins
+# from the worktree's checkout of it, if that has the pinned revision: the sources alone, in a
+# repository of its own, so that the build reuses no earlier build files and changes nothing in
+# the worktree. Lake fetches the others, and path packages come from the copy itself. Mathlib's
+# build files come from its cache, which its CI builds from the pinned sources.
 packages() {
-  local dir=$1 pkgs name type rev src fetched=()
+  local dir=$1 pkgs name type rev url dst fetched=()
+  inside "$dir" "$2"
   [[ -f $dir/lake-manifest.json ]] || return 0
   pkgs=$(jq -r '.packagesDir // ".lake/packages"' "$dir/lake-manifest.json")
-  while IFS=$'\t' read -r name type rev; do
-    src=$pkgs/$name
-    if [[ $type == git && -d $src ]] && [[ $(git -C "$src" rev-parse HEAD 2>/dev/null) == "$rev" ]] &&
-      [[ -z $(git -C "$src" status --porcelain --untracked-files=normal -- . ':(exclude).lake' 2>/dev/null) ]]; then
-      mkdir -p "$dir/$pkgs"
-      cp -a --reflink=auto "$src" "$dir/$pkgs/" 2>/dev/null || cp -a "$src" "$dir/$pkgs/"
-    elif [[ $type == git ]]; then
+  while IFS=$'\t' read -r name type rev url; do
+    [[ $type == git ]] || continue
+    dst=$dir/$pkgs/$name
+    if git -C "$pkgs/$name" cat-file -e "$rev^{commit}" 2>/dev/null &&
+      git clone -q --no-checkout "$pkgs/$name" "$dst" 2>/dev/null &&
+      git -C "$dst" checkout -q --detach "$rev" 2>/dev/null &&
+      git -C "$dst" remote set-url origin "$url"; then
+      :
+    else
+      rm -rf "$dst"
       fetched+=("$name")
     fi
-  done < <(jq -r '(.packages // [])[] | [.name, .type, .rev // ""] | @tsv' "$dir/lake-manifest.json")
+  done < <(jq -r '(.packages // [])[] | [.name, .type, .rev // "", .url // ""] | @tsv' "$dir/lake-manifest.json")
   [[ ${#fetched[@]} -eq 0 ]] ||
     echo "lean-surface.sh: Lake fetches ${fetched[*]} into the copy of $2, which can take long" >&2
+  if jq -e '(.packages // [])[] | select(.name == "mathlib")' "$dir/lake-manifest.json" >/dev/null; then
+    (cd "$dir" && lake exe cache get) >"$work/cache.log" 2>&1 ||
+      echo "lean-surface.sh: lake exe cache get failed in the copy of $2, so Lake builds Mathlib, which takes long" >&2
+  fi
 }
 
 # probe <project dir> <top> <module> <output> <command>...: run the commands with the module
