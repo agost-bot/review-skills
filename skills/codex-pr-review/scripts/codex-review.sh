@@ -20,7 +20,7 @@ changes=$(git status --porcelain --untracked-files=normal --ignore-submodules=no
 [ "$(git rev-parse HEAD)" = "$head" ] || die "HEAD is not the pull request's head $head: push, or check out its branch"
 git -c credential.helper='!gh auth git-credential' fetch --quiet "https://$host/$repo.git" "$base" \
   || die "cannot fetch the base commit $base"
-git merge-base "$base" HEAD >/dev/null \
+merge_base=$(git merge-base "$base" HEAD) \
   || die "no merge base with the base commit $base. If this is a shallow clone, run 'git fetch --unshallow'"
 
 model=$(codex debug models | jq -r '
@@ -39,7 +39,7 @@ if [ "$round" -gt 1 ]; then
 fi
 
 # $review-agent must be named: Codex does not load that skill on its own.
-prompt="Use \$review-agent to review pull request $url. The current directory is checked out at its head, $head. Review the changes since the merge base with the base commit, $base.
+prompt="Use \$review-agent to review pull request $url. The current directory is checked out at its head, $head. Review the changes since its merge base with the base commit $base, which is $merge_base.
 
 Custom review instructions:
 - Before you review, read the whole pull request with the gh CLI: the body, the linked issues, and the entire discussion, which is every comment, every review and every inline review comment (gh api --hostname $host --paginate repos/$repo/pulls/$number/comments).
@@ -53,6 +53,7 @@ Start your answer with one line that counts what you read: 'Read: PR body, <n> c
 
 echo "Model:    $model (xhigh)"
 echo "Reviewed: $head"
+echo "Merge base: $merge_base"
 echo "Expected: $expected"
 
 # Codex may write to the worktree and to ~/.cache, for tests and package managers, and may use the network, for gh.

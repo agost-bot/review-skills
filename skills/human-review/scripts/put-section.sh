@@ -2,16 +2,13 @@
 # Put the "For human review" section into the body of a pull request, between two hidden markers.
 # A section that is already there is replaced; the rest of the body stays as it is, and markers in
 # fenced code blocks are examples that stay as they are. The script stops if the pull request's
-# head or merge base is no longer the one that the section was written for.
-# Usage: put-section.sh <pr-url> <head-sha> <merge-base> <section.md>
+# head or merge base is no longer the one that the agents' review saw.
+# Usage: put-section.sh <pr-url> <reviewed-head> <reviewed-merge-base> <section.md>
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
-[[ $# -eq 4 ]] || die "usage: put-section.sh <pr-url> <head-sha> <merge-base> <section.md>"
+[[ $# -eq 4 && -n $3 ]] || die "usage: put-section.sh <pr-url> <reviewed-head> <reviewed-merge-base> <section.md>"
 url=$1 sha=$2 mbase=$3 section=$4
-[[ $url =~ ^https://([^/]+)/([^/]+/[^/]+)/pull/([0-9]+)$ ]] || die "not a pull request URL: $url"
-host=${BASH_REMATCH[1]} repo=${BASH_REMATCH[2]}
-[[ ${#sha} -ge 7 && ${#mbase} -ge 7 ]] || die "give the head and the merge base as SHAs of 7 characters or more"
 [[ -s $section ]] || die "no section in $section"
 start='<!-- human-review:start -->' end='<!-- human-review:end -->'
 ! grep -qF -e "$start" -e "$end" "$section" || die "the section must not hold the markers itself"
@@ -19,10 +16,7 @@ start='<!-- human-review:start -->' end='<!-- human-review:end -->'
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 pr=$(gh pr view "$url" --json headRefOid,baseRefOid,body)
-head=$(jq -r .headRefOid <<<"$pr") base=$(jq -r .baseRefOid <<<"$pr")
-[[ $head == "$sha"* ]] || die "the pull request's head is $head, not $sha: the section is about an older commit"
-mb=$(gh api --hostname "$host" "repos/$repo/compare/$base...$head" --jq .merge_base_commit.sha)
-[[ $mb == "$mbase"* ]] || die "the pull request's merge base is $mb, not $mbase: its base changed since the check"
+check_reviewed "$url" "$sha" "$mbase" "$pr" >/dev/null
 jq -j .body <<<"$pr" | tr -d '\r' | sed -e '$a\' >"$work/body"
 { echo "$start"; sed -e '$a\' "$section"; echo "$end"; } >"$work/block"
 export HR_BLOCK=$work/block # awk reads the path from the environment, which keeps its backslashes

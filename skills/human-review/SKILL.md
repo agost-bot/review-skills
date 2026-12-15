@@ -12,7 +12,9 @@ When the agents have finished reviewing a pull request, a person still has to de
 
 This skill writes those decisions into the pull request's body, then marks the pull request ready and requests the person's review, if the agents' review of its head is finished. Invoking it authorizes you to edit the body, mark the pull request ready, request a review and comment. It changes no code. What the person answers is ordinary pull request work, after this skill ends.
 
-Every step is about one commit, the **reviewed head**: the full SHA of the pull request's head on which the agents' review finished. codex-pr-review names it at its end. If you run this skill on its own, it is the head that the user says the review finished on, or else the pull request's current head, and then the review is not finished.
+Every step is about what the agents' review saw: the **reviewed head**, the full SHA of the pull request's head on which the review finished, and the **reviewed merge base**, the commit that the review's diff started from. codex-pr-review names both at its end. If you run this skill on its own, the reviewed head is the head that the user says the review finished on, or else the pull request's current head, and then the review is not finished. Get the reviewed merge base from `<directory of this skill>/scripts/check-reviewed.sh <pr-url> <reviewed-head>`.
+
+If a script stops because the pull request's head or merge base is no longer the reviewed one, the review did not see what the pull request now holds. Go back to codex-pr-review for another round, which ends with this skill again, or tell the user if you run this skill on its own.
 
 Put the files the steps write in one scratch directory outside the repository.
 
@@ -47,12 +49,10 @@ If nothing qualifies, write the section anyway: `Nothing to decide.`, the quoted
 Run the check in the background, from the checkout of the pull request at the reviewed head:
 
 ```bash
-<directory of this skill>/scripts/codex-check.sh <pr-url> <reviewed-head> <section.md> <requests.md> <check.md>
+<directory of this skill>/scripts/codex-check.sh <pr-url> <reviewed-head> <reviewed-merge-base> <section.md> <requests.md> <check.md>
 ```
 
-Codex gets the diff, the section and the quotes, reads the whole pull request, and reports what the section misses, what it gets wrong, and which items are not self-contained. The script prints the **merge base** that the diff starts from; keep it for step 4. If the script says that Codex did not read the whole pull request, or gave no full answer, run it again. It may run code in your worktree: when it exits, remove what its log, `<check.md>.log`, shows it made, and keep any other change.
-
-If the pull request's head is no longer the reviewed head, the script stops: the new commits have had no agents' review. Then go back to codex-pr-review for another round, which ends with this skill again, or tell the user if you run this skill on its own.
+Codex gets the diff, the section and the quotes, reads the whole pull request, and reports what the section misses, what it gets wrong, and which items are not self-contained. If the script says that Codex did not read the whole pull request, or gave no full answer, run it again. It may run code in your worktree: when it exits, remove what its log, `<check.md>.log`, shows it made, and keep any other change.
 
 Wait for the check. Check each point against the code and the request. Then add the missed items you agree with, fix the wrong items, and complete the items that are not self-contained. The check runs once; this is not a loop.
 
@@ -63,15 +63,15 @@ Done when you have applied every point of the check, or rejected it with a reaso
 Put the section into the body:
 
 ```bash
-<directory of this skill>/scripts/put-section.sh <pr-url> <reviewed-head> <merge-base> <section.md>
+<directory of this skill>/scripts/put-section.sh <pr-url> <reviewed-head> <reviewed-merge-base> <section.md>
 ```
 
-It replaces the section between its hidden markers, or adds it at the end. If the pull request's head is no longer the reviewed head, it stops: go back as in step 3. If the merge base changed, because the pull request has a new base, it stops too: run step 3 again. Then delete the older section without markers, if step 2 found one.
+It replaces the section between its hidden markers, or adds it at the end. Then delete the older section without markers, if step 2 found one.
 
 Mark the pull request ready and request the review only when the agents' review of its head is finished: you came here at the end of codex-pr-review, or the user told you the review is finished. Otherwise stop here, and tell the user that the section is in the body and that the pull request stays as it is until the agents' review of its head is finished, as at the end of codex-pr-review.
 
 First choose the reviewer: the requester, if you know their GitHub login, or else the repository's owner. If neither is a person you can name, because the owner is an organization, ask the user whom to request. Make no request when the reviewer is the pull request's author.
 
-Then, right before you mark the pull request ready, check again that `gh pr view <pr-url> --json headRefOid` is the reviewed head: if not, go back as in step 3. If the pull request is a draft, run `gh pr ready <pr-url>`. Then request the review with `gh pr edit <pr-url> --add-reviewer <login>`, which also asks again when they have reviewed before. If GitHub refuses because your account cannot request reviews in this repository, post a comment that mentions them instead: `@<login> This pull request is ready for your review: <n> decisions in "For human review".`
+Then, right before you mark the pull request ready, run `<directory of this skill>/scripts/check-reviewed.sh <pr-url> <reviewed-head> <reviewed-merge-base>`. If the pull request is a draft, run `gh pr ready <pr-url>`. Then request the review with `gh pr edit <pr-url> --add-reviewer <login>`, which also asks again when they have reviewed before. If GitHub refuses because your account cannot request reviews in this repository, post a comment that mentions them instead: `@<login> This pull request is ready for your review: <n> decisions in "For human review".`
 
 Tell the user how many items each group has, and whom you asked to review. If you had to comment instead of requesting the review, add what would let your account request reviews: being a collaborator on a personal repository, or triage access in an organization's.
