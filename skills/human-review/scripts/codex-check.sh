@@ -67,12 +67,15 @@ got=$(grep -m1 -o 'Read: PR body, .*' "$out" | sed 's/[^a-z0-9]*$//') || true
   die "codex did not read the whole pull request: it says '${got:-nothing}', not 'Read: PR body, $expected'. Run the check again"
 # The three headings start lines of their own, in order, and each has an answer under it.
 awk '
-  { t = $0; sub(/^[[:space:]#*_0-9.)]*/, "", t) }
+  { t = $0; sub(/^[[:space:]#*_0-9.)]*/, "", t); pt = text; text = 0 }
   h == 0 && t ~ /^Missed/ { h = 1; next }
   h == 1 && t ~ /^Wrong/ { if (!body) bad = 1; h = 2; body = 0; next }
   h == 2 && t ~ /^Not self-contained/ { if (!body) bad = 1; h = 3; body = 0; next }
-  h > 0 && /^[[:space:]]*#/ { if (!body) bad = 1; next } # another heading ends the answer
-  h > 0 && /[^[:space:]]/ && !/^[[:space:]]*([-=*_][[:space:]]*)+$/ { body = 1 } # not an underline or a rule
+  # Another heading ends the answer: a line that starts with "#", or a line of text that an
+  # underline of "=" or "-" follows, which then never counted as an answer.
+  h > 0 && pt && /^[[:space:]]*(=+|-+)[[:space:]]*$/ { body = before; if (!body) bad = 1; next }
+  h > 0 && /^[[:space:]]*#/ { if (!body) bad = 1; next }
+  h > 0 && /[^[:space:]]/ && !/^[[:space:]]*([-=*_][[:space:]]*)+$/ { before = body; body = 1; text = 1 } # not a rule
   END { exit bad || !(h == 3 && body) }' "$out" ||
   die "codex's answer does not have the headings Missed, Wrong and Not self-contained, each with an answer: see $out. Run the check again"
 echo "Answer:   $out"
