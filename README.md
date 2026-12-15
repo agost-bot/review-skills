@@ -10,7 +10,18 @@ Claude opens every pull request as a draft, has [Codex](https://github.com/opena
 - Round 1 fixes every finding that Claude agrees with. Later rounds fix only P0 and P1 findings, and round 1 fixes that turned out incomplete or wrong.
 - If Claude disagrees with a P0 or P1, it pings you and waits. It declines a P2 or P3 by itself, and gives the reason in a comment on the pull request.
 
-### Install
+## human-review
+
+When the agents' review is finished, Claude writes a "For human review" section into the PR body with what only you can decide, marks the pull request ready, and requests your review. codex-pr-review does this at its end.
+
+- **Intent**: where the result departs from what you asked for, with your words quoted.
+- **One-way doors**: choices that are costly to undo after the merge, such as public names, data formats, weakened tests and new dependencies.
+- **Lean statements**: in a Lean project, each main theorem whose meaning changed, however easy the change is to undo. A script lists the declarations each statement depends on, to the end, and the ones the diff touched. A second Codex run reads the changed theorems without seeing your request, to catch statements that say less than they seem to.
+- **Only you can do**: actions such as repository settings and secrets.
+
+Each item is a numbered question that you can decide from the item alone. Codex checks the section for missed decisions, wrong items and items that send you elsewhere. If Claude's account cannot request reviews in the repository, it mentions you in a comment instead.
+
+## Install
 
 In Claude Code:
 
@@ -19,10 +30,10 @@ In Claude Code:
 /plugin install review-skills@review-skills
 ```
 
-Or copy `skills/codex-pr-review` to `~/.claude/skills/`.
+Or copy both folders in `skills/` to `~/.claude/skills/`.
 
-You need `jq`, `gh` and an up-to-date `codex`, both logged in. Pings reach your phone only if Remote Control is connected.
+You need `jq`, `gh` and an up-to-date `codex`, both logged in. For Lean projects, human-review also needs `lake`. Pings reach your phone only if Remote Control is connected.
 
-### Security
+## Security
 
-Codex runs the code of the pull request with network access, in a sandbox that can write only to the worktree, the temporary directories and `~/.cache`. The sandbox does not hide your files: the code can read your home directory, including the `gh` and Codex logins. Use the skill in a VM, on pull requests that you trust.
+Codex runs the code of the pull request with network access, in a sandbox that can write only to the worktree, the temporary directories and `~/.cache`. The sandbox does not hide your files: the code can read your home directory, including the `gh` and Codex logins. Use the skills in a VM, on pull requests that you trust. The blind reading of Lean theorems runs in Codex's read-only sandbox, without network.
