@@ -40,22 +40,22 @@ From the Lake project's root, run this skill's script by its full path. The merg
 <directory of this skill>/scripts/lean-surface.sh <merge-base> <table.tsv> <module> <theorem>...
 ```
 
-Without `comparator.json`, give the module that declares the main theorems and their full names, and compare the list of main theorems with the one at the merge base yourself. The script builds the modules, then prints:
+Without `comparator.json`, give the module that declares the main theorems and their full names, and compare the list of main theorems with the one at the merge base yourself. The script builds HEAD and the merge base, the merge base in a temporary copy, and compares what Lean made of each statement and of each declaration on its surface. So it catches an edit that changes a theorem's meaning wherever the edit is, such as a `variable` line or a comment marker, and it ignores edits to proofs, comments and layout. It prints:
 
-- each main theorem whose statement lines or surface changed, or that depends on an axiom beyond the standard three (or beyond those `comparator.json` permits);
-- the changed declarations, grouped by the main theorems they are on;
-- the changed code outside every declaration, with the main theorems below it: a `variable`, `open`, `notation`, `set_option` or `attribute` there can change a statement whose lines are the same.
+- each main theorem that is new, whose statement or surface changed, or that depends on an axiom beyond the standard three (or beyond those `comparator.json` permits);
+- each statement that changed, before and after, as Lean prints it with every `variable` filled in, or the words that differ when an implicit argument or an instance changed;
+- the declarations that changed, joined a surface or left one, grouped by the main theorems they are on, and apart from them the changed declarations of the toolchain or packages.
 
-`<table.tsv>` gets every declaration of every surface. If the build changed the worktree, for example with a `lake-manifest.json` that the project does not commit, the script says so at the end. It cannot tell the build's files from anybody else's, so ask the user how to handle them, because the Codex check in step 4 needs a clean worktree.
+`<table.tsv>` gets every declaration of every surface. If the merge base does not build, the script says so and compares nothing: read each statement and its surface yourself. If the build changed the worktree, for example with a `lake-manifest.json` that the project does not commit, the script says so at the end. It cannot tell the build's files from anybody else's, so ask the user how to handle them, because the Codex check in step 4 needs a clean worktree.
 
 Each of these is a **Lean change**:
 
 - A main theorem is new, removed or renamed, or its statement changed.
-- A declaration on a main theorem's surface changed, even if the statement text is the same.
-- The theorem list or the permitted axioms of `comparator.json` changed, or an `opaque` declaration joined a surface.
+- A declaration on a main theorem's surface changed, joined it or left it, even if the statement text is the same.
+- The theorem list, the definition names or the permitted axioms of `comparator.json` changed, or an `opaque` declaration joined a surface.
 - A main theorem depends on an axiom beyond `propext`, `Classical.choice` and `Quot.sound`, or beyond those that `comparator.json` permits.
 
-The script flags every touched line. Read the diff of each flagged declaration, statement and line of outside code: a change only to a proof, a comment, a docstring or line breaks is not a Lean change, and neither is outside code that changes no statement, such as a `namespace` line.
+Read the diff of each declaration that the script lists, to say in plain words what changed.
 
 Then start the **blind reading** in the background, on the main theorems with a Lean change. Codex reads them in a read-only sandbox without network, so it sees neither the request nor your reading:
 
@@ -63,7 +63,7 @@ Then start the **blind reading** in the background, on the main theorems with a 
 <directory of this skill>/scripts/codex-reading.sh <table.tsv> <reading.md> <theorem>...
 ```
 
-Done when each flagged theorem and each line of outside code is either a Lean change or cleared by its diff.
+Done when you know, for each theorem that the script lists, which edits changed its meaning and how.
 
 ## 3. Write the section
 
