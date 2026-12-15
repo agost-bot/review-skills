@@ -53,7 +53,13 @@ Ask when you disagree with a P0 or P1, for example because it matters only when 
 
 Also ask before you fix a P0 or P1 that extends a fix from an earlier round: it is in the same area and is the same kind of problem, either another case of it or a case that the fix missed. For example, round 3 made a build ignore one file outside its commit, and round 4 finds another file outside the commit that the build reads. Ask whether that area is in scope, and say what going further costs: the code that the fix adds, and the cases that are likely to follow. If the user rules the area out of scope, add it to the Assumptions section, so that Codex rates later findings there at most P2.
 
-First finish the rest of the round, so that only this decision is open. Then ping the user on their phone with the `PushNotification` tool (load it with `ToolSearch` if it is deferred), naming the pull request and the decision. End your turn with the finding and what the user needs to decide it: for a disagreement, Codex's argument and yours; for an area, its earlier fixes and the cost of going further. Once the user has ruled on a finding, it is settled: record the ruling in a comment, and follow it if Codex raises the finding again. A ruling on an area covers the later findings in it.
+First finish the rest of the round, so that only this decision is open. Then ask in three places:
+
+- On the pull request, in a comment that starts with `@<login>`, so that GitHub notifies the user. Use the user's GitHub login if you know it, or else the repository owner's if the owner is a person. If you can name nobody, leave the mention out. The comment holds the decision and what the user needs to decide it: for a disagreement, the finding, Codex's argument and yours; for an area, the finding, the area's earlier fixes and the cost of going further. It ends by saying that the user answers in the Claude Code session.
+- On the user's phone, with the `PushNotification` tool (load it with `ToolSearch` if it is deferred), naming the pull request and the decision.
+- In the session: end your turn with the same text as the comment.
+
+Once the user has ruled on a finding, it is settled: record the ruling in a comment, and follow it if Codex raises the finding again. A ruling on an area covers the later findings in it.
 
 ## 4. Repeat or finish
 
