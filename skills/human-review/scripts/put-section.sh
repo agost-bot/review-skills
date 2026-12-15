@@ -23,17 +23,18 @@ export HR_BLOCK=$work/block # awk reads the path from the environment, which kee
 
 # marks <file>: the markers outside fenced code blocks, one per line: S or E, the line number, and
 # 1 if the marker is the whole line; then U if a fenced code block is never closed. An opening
-# fence may follow a list marker or a quote's ">". A closing fence may follow only spaces and ">",
-# and starts at most 3 columns to the right of the opening fence.
+# fence may follow a list marker or a quote's ">". A closing fence may follow only spaces and as
+# many ">" as the opening fence, and starts at most 3 columns to the right of it.
 marks() {
   awk -v s="$start" -v e="$end" '
     fc == "" {
       match($0, /^([[:space:]>]|[-*+][[:space:]]|[0-9]+[.)][[:space:]])*/); col = RLENGTH; rest = substr($0, col + 1)
-      if (match(rest, /^(```+|~~~+)/)) { fc = substr(rest, 1, 1); fn = RLENGTH; fcol = col; next }
+      if (match(rest, /^(```+|~~~+)/)) { fc = substr(rest, 1, 1); fn = RLENGTH; fcol = col; pre = substr($0, 1, col); fq = gsub(/>/, ">", pre); next }
     }
     fc != "" {
       match($0, /^[[:space:]>]*/); col = RLENGTH; rest = substr($0, col + 1); sub(/[[:space:]]+$/, "", rest)
-      if (col <= fcol + 3 && rest ~ ("^" fc "+$") && length(rest) >= fn) fc = ""
+      pre = substr($0, 1, col); q = gsub(/>/, ">", pre)
+      if (col <= fcol + 3 && q == fq && rest ~ ("^" fc "+$") && length(rest) >= fn) fc = ""
       next
     }
     index($0, s) { print "S", NR, ($0 == s) }
