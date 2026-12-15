@@ -55,9 +55,9 @@ Also ask before you fix a P0 or P1 that extends a fix from an earlier round: it 
 
 First finish the rest of the round, so that only this decision is open. Then ask in three places:
 
-- On the pull request, in a comment that starts with `@<login>`, so that GitHub notifies the user. Use the user's GitHub login if you know it, or else the repository owner's if the owner is a person. If you can name nobody, leave the mention out. The comment holds the decision and what the user needs to decide it: for a disagreement, the finding, Codex's argument and yours; for an area, the finding, the area's earlier fixes and the cost of going further. It ends by saying that the user answers in the Claude Code session.
+- On the pull request, in a comment that starts with `@<login>`, so that GitHub notifies the user. Use the user's GitHub login if you know it, or else the repository owner's if the owner is a person. If you can name nobody, leave the mention out. The comment holds the decision and what the user needs to decide it: for a disagreement, the finding, Codex's argument and yours; for an area, the finding, the area's earlier fixes and the cost of going further. It ends by saying that the user answers in the Claude Code session. The comment is public wherever the pull request is, so replace secrets, personal data and confidential details from your conversation with the user with a short summary in brackets.
 - On the user's phone, with the `PushNotification` tool (load it with `ToolSearch` if it is deferred), naming the pull request and the decision.
-- In the session: end your turn with the same text as the comment.
+- In the session: end your turn with the same question, in full.
 
 Once the user has ruled on a finding, it is settled: record the ruling in a comment, and follow it if Codex raises the finding again. A ruling on an area covers the later findings in it.
 
