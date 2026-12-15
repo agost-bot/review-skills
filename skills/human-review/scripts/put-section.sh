@@ -25,17 +25,22 @@ export HR_BLOCK=$work/block # awk reads the path from the environment, which kee
 # 1 if the marker is the whole line; then U if a fenced code block is never closed. An opening
 # fence may follow a list marker or a quote's ">". A closing fence may follow only spaces and as
 # many ">" as the opening fence, and is indented at most 3 columns within the list item or quote
-# that holds the opening fence.
+# that holds the opening fence, or at most as far as the opening fence. A tab counts as 4 columns.
 marks() {
   awk -v s="$start" -v e="$end" '
+    { l = $0; gsub(/\t/, "    ", l) }
     fc == "" {
-      match($0, /^([[:space:]>]|[-*+][[:space:]]|[0-9]+[.)][[:space:]])*/); col = RLENGTH; rest = substr($0, col + 1)
-      if (match(rest, /^(```+|~~~+)/)) { fc = substr(rest, 1, 1); fn = RLENGTH; pre = substr($0, 1, col); fq = gsub(/>/, ">", pre); sub(/[[:space:]]+$/, "", pre); fcol = length(pre) + (pre != ""); next }
+      match(l, /^([[:space:]>]|[-*+][[:space:]]|[0-9]+[.)][[:space:]])*/); col = RLENGTH; rest = substr(l, col + 1)
+      if (match(rest, /^(```+|~~~+)/)) {
+        fc = substr(rest, 1, 1); fn = RLENGTH; pre = substr(l, 1, col); fq = gsub(/>/, ">", pre)
+        sub(/[[:space:]]+$/, "", pre); w = length(pre) + (pre != "") # the list item or quote
+        fmax = w + 3 > col ? w + 3 : col; next
+      }
     }
     fc != "" {
-      match($0, /^[[:space:]>]*/); col = RLENGTH; rest = substr($0, col + 1); sub(/[[:space:]]+$/, "", rest)
-      pre = substr($0, 1, col); q = gsub(/>/, ">", pre)
-      if (col <= fcol + 3 && q == fq && rest ~ ("^" fc "+$") && length(rest) >= fn) fc = ""
+      match(l, /^[[:space:]>]*/); col = RLENGTH; rest = substr(l, col + 1); sub(/[[:space:]]+$/, "", rest)
+      pre = substr(l, 1, col); q = gsub(/>/, ">", pre)
+      if (col <= fmax && q == fq && rest ~ ("^" fc "+$") && length(rest) >= fn) fc = ""
       next
     }
     index($0, s) { print "S", NR, ($0 == s) }

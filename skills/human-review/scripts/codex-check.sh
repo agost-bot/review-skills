@@ -71,11 +71,14 @@ awk '
   h == 0 && t ~ /^Missed/ { h = 1; next }
   h == 1 && t ~ /^Wrong/ { if (!body) bad = 1; h = 2; body = 0; next }
   h == 2 && t ~ /^Not self-contained/ { if (!body) bad = 1; h = 3; body = 0; next }
-  # Another heading ends the answer: a line that starts with "#", or a line of text that an
-  # underline of "=" or "-" follows, which then never counted as an answer.
+  # Another heading ends the answer: a line that starts with "#", or a paragraph that an underline
+  # of "=" or "-" follows, which then never counted as an answer. A list item is no paragraph.
   h > 0 && pt && /^[[:space:]]*(=+|-+)[[:space:]]*$/ { body = before; if (!body) bad = 1; next }
   h > 0 && /^[[:space:]]*#/ { if (!body) bad = 1; next }
-  h > 0 && /[^[:space:]]/ && !/^[[:space:]]*([-=*_][[:space:]]*)+$/ { before = body; body = 1; text = 1 } # not a rule
+  h > 0 && /[^[:space:]]/ && !/^[[:space:]]*([-=*_][[:space:]]*)+$/ { # not a rule
+    if (!pt) before = body
+    body = 1; text = !/^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]/
+  }
   END { exit bad || !(h == 3 && body) }' "$out" ||
   die "codex's answer does not have the headings Missed, Wrong and Not self-contained, each with an answer: see $out. Run the check again"
 echo "Answer:   $out"

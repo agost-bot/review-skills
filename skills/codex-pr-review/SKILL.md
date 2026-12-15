@@ -69,11 +69,11 @@ Run another round if this round fixed a P0 or P1, or if it was round 1 and you f
 
 Count the rounds that found a P0 or P1, new or raised before. When that count reaches 5, ask the user before you run another round, as in "Ask the user". Summarize what those rounds changed: one line per round, with its P0 and P1 findings and what their fixes changed. If the user says to go on, ask again when the count reaches 10, 15 and so on. If the user says to stop, the review ends there: leave the pull request a draft, and tell the user which fixes no round has reviewed.
 
-Otherwise, once no round is left to run, the review is finished, provided that no question to the user is open. Check that nobody else changed the pull request since the last commit that Codex reviewed:
+Otherwise, once no round is left to run, the review is finished, provided that no question to the user is open. Check that nobody else changed the pull request since the last commit that Codex reviewed. First note the full SHA of your local head, from `git rev-parse HEAD`, as `<head-sha>`, and check that one commit throughout, so that a commit that lands during the checks is not taken for it:
 
-- The pull request's head on GitHub is your local `HEAD`.
-- `HEAD` still contains the reviewed commit: `git merge-base --is-ancestor <reviewed-sha> HEAD` succeeds.
-- Every commit in `git log <reviewed-sha>..HEAD` is a fix that you made in this review.
-- The pull request's merge base is still the `Merge base` that the last round printed, so no new base brought in changes that the review did not see: `gh api repos/<owner>/<repo>/compare/<base-sha>...<head-sha> --jq .merge_base_commit.sha`, with both SHAs from `gh pr view <pr-url> --json baseRefOid,headRefOid`.
+- The pull request's head on GitHub is `<head-sha>`.
+- `<head-sha>` still contains the reviewed commit: `git merge-base --is-ancestor <reviewed-sha> <head-sha>` succeeds.
+- Every commit in `git log <reviewed-sha>..<head-sha>` is a fix that you made in this review.
+- The pull request's merge base is still the `Merge base` that the last round printed, so no new base brought in changes that the review did not see: `gh api repos/<owner>/<repo>/compare/<base-sha>...<head-sha> --jq .merge_base_commit.sha`, with `<base-sha>` from `gh pr view <pr-url> --json baseRefOid`.
 
-If one of these is false, bring your checkout to the pull request's current head and run another round. If all are true, use the human-review skill with your local `HEAD` as the reviewed head and that merge base as the reviewed merge base: it writes what the person must decide into the body, marks the pull request ready, and requests their review. Then tell the user how many rounds it took, what was fixed, and which findings you declined or left.
+If one of these is false, bring your checkout to the pull request's current head and run another round. If all are true, use the human-review skill with `<head-sha>` as the reviewed head and that merge base as the reviewed merge base: it writes what the person must decide into the body, marks the pull request ready, and requests their review. Then tell the user how many rounds it took, what was fixed, and which findings you declined or left.
