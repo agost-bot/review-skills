@@ -46,7 +46,7 @@ Without `comparator.json`, give the module that declares the main theorems and t
 - the changed declarations, grouped by the main theorems they are on;
 - the changed code outside every declaration, with the main theorems below it: a `variable`, `open`, `notation`, `set_option` or `attribute` there can change a statement whose lines are the same.
 
-`<table.tsv>` gets every declaration of every surface. If the build made files, such as a `lake-manifest.json` that the project does not commit, the script lists them: remove them when this step is done.
+`<table.tsv>` gets every declaration of every surface. If the build changed the worktree, for example with a `lake-manifest.json` that the project does not commit, the script says so at the end. It cannot tell the build's files from anybody else's, so ask the user how to handle them, because the Codex check in step 4 needs a clean worktree.
 
 Each of these is a **Lean change**:
 

@@ -64,15 +64,9 @@ fi
 
 build_log=$(lake build "+$surface_module:olean" "+$axiom_module:olean" 2>&1) || die "lake build failed:
 $build_log"
-# The worktree was clean, so every untracked file now is one that the build made. Ignored files
-# do not show, and a directory can hold files that were there before: list files, not directories.
-made=$(git -C "$top" status --porcelain --untracked-files=all --ignore-submodules=none)
-if [[ -n $made ]]; then
-  echo "The build made these $(wc -l <<<"$made") files. Remove exactly these files when you are done, and keep the directories that hold them:"
-  head -n 20 <<<"$made"
-  [[ $(wc -l <<<"$made") -le 20 ]] || echo "  ... and more: git status --porcelain --untracked-files=all lists them all"
-  echo
-fi
+# The worktree was clean before the build. A change now came from the build or from someone
+# else, and the script cannot tell which: it removes nothing, and says so at the end.
+made=$(status)
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -89,8 +83,8 @@ probe() {
   } >"$work/Probe.lean"
   out=$(lake env lean "$work/Probe.lean" 2>&1) || die "lean failed on the probe file:
 $out"
-  grep -E $'^[TDMAFR]\t' <<<"$out" | awk -F'\t' -v OFS='\t' -v top="$top/" '
-    { for (i = 2; i <= NF; i++) if (index($i, top) == 1) $i = substr($i, length(top) + 1); print }' || true
+  grep -E $'^[TDMAFR]\t' <<<"$out" | top="$top/" awk -F'\t' -v OFS='\t' '
+    { for (i = 2; i <= NF; i++) if (index($i, ENVIRON["top"]) == 1) $i = substr($i, length(ENVIRON["top"]) + 1); print }' || true
 }
 probe "$surface_module" "${theorems[@]/#/#human_review_surface }" "#human_review_files" >"$work/surface"
 probe "$axiom_module" "${theorems[@]/#/#human_review_axioms }" >"$work/axioms"
@@ -102,14 +96,30 @@ probe "$axiom_module" "${theorems[@]/#/#human_review_axioms }" >"$work/axioms"
 git -C "$top" -c core.quotePath=false diff -U0 --no-color --no-ext-diff --no-renames \
   --src-prefix=a/ --dst-prefix=b/ "$base" HEAD |
   awk -v OFS='\t' '
-    /^\+\+\+ / { file = substr($0, 7); sub(/\t$/, "", file); next }
+    /^\+\+\+ / { file = $0 == "+++ /dev/null" ? "" : substr($0, 7); sub(/\t$/, "", file); next }
+    file == "" { next }
     /^@@ / { split($2, o, ","); sub(/^-/, "", o[1]); split($3, n, ","); sub(/^\+/, "", n[1])
              print file, n[1], (2 in n ? n[2] : 1), o[1], (2 in o ? o[2] : 1) }' >"$work/hunks"
 
+# The Lean files that lose lines, as they were at <base-commit>. They are read here, so that no
+# path goes through a shell.
+mkdir "$work/base"
+i=0
+while IFS= read -r f; do
+  i=$((i + 1))
+  git -C "$top" show "$base:$f" >"$work/base/$i" || die "cannot read $f at $base"
+  printf '%s\t%s\n' "$f" "$work/base/$i" >>"$work/basemap"
+done < <(awk -F'\t' '$5 > 0 && $1 ~ /\.lean$/ { print $1 }' "$work/hunks" | sort -u)
+
 # Print the main theorems, the changed declarations grouped by the main theorems whose surface
 # they are on (so that a change many theorems share shows once), then the changed lines outside
-# declarations.
-awk -F'\t' -v OFS='\t' -v table="$table" -v permitted="$permitted" -v comparator="$comparator" -v top="$top" -v base="$base" '
+# declarations. Paths come through the environment, so that awk keeps their backslashes.
+table=$table top=$top basemap=$work/basemap \
+awk -F'\t' -v OFS='\t' -v permitted="$permitted" -v comparator="$comparator" '
+  BEGIN {
+    table = ENVIRON["table"]
+    while ((getline line < ENVIRON["basemap"]) > 0) { split(line, p, "\t"); bpath[p[1]] = p[2] }
+  }
   FILENAME == ARGV[1] {
     if ($1 == "A" && !index("," permitted ",", "," $3 ",")) ax[$2] = ax[$2] (ax[$2] == "" ? "" : ", ") $3
     if ($1 == "M") nosolution[$2] = 1
@@ -131,21 +141,37 @@ awk -F'\t' -v OFS='\t' -v table="$table" -v permitted="$permitted" -v comparator
     return 0
   }
   function clip(t) { sub(/^[[:space:]]+/, "", t); return length(t) > 70 ? substr(t, 1, 70) "..." : t }
+  # The code of a line: the line without comments, docstrings and the insides of strings. The
+  # global `depth` carries the nesting of block comments from line to line.
+  function code(line,   out, i, n, c, d) {
+    out = ""; n = length(line); i = 1
+    while (i <= n) {
+      c = substr(line, i, 1); d = substr(line, i, 2)
+      if (d == "/-") { depth++; i += 2; continue }
+      if (depth > 0) { if (d == "-/") { depth--; i += 2 } else i++; continue }
+      if (d == "--") break
+      if (c == "\"") {
+        out = out "\"\""; i++
+        while (i <= n) { c = substr(line, i, 1); i += c == "\\" ? 2 : 1; if (c == "\"") break }
+        continue
+      }
+      out = out c; i++
+    }
+    return out
+  }
   # Read a file once, from HEAD (v = "") or from <base-commit> (v = "base"), and mark its quiet
-  # lines: blank, comment or docstring.
-  function load(f, v,   cmd, line, l, depth, t, opens, closes) {
+  # lines: the ones with no code.
+  function load(f, v,   src, r, line, l) {
     if ((v, f) in loaded) return
     loaded[v, f] = 1; l = 0; depth = 0
-    cmd = v == "" ? "cat \"" top "/" f "\"" : "git -C \"" top "\" show \"" base ":" f "\" 2>/dev/null"
-    while ((cmd | getline line) > 0) {
-      l++; text[v, f, l] = line; t = line; sub(/^[[:space:]]+/, "", t)
-      quiet[v, f, l] = depth > 0 || t == "" || t ~ /^(--|\/-)/
-      if (t ~ /^--/) continue
-      opens = gsub(/\/-/, "&", t); closes = gsub(/-\//, "&", t)
-      depth += opens - closes
-      if (depth < 0) depth = 0
+    src = v == "" ? ENVIRON["top"] "/" f : bpath[f]
+    if (src == "") { print "lean-surface.sh: no copy of " f " at the base commit" > "/dev/stderr"; exit 2 }
+    while ((r = (getline line < src)) > 0) {
+      l++; text[v, f, l] = line
+      quiet[v, f, l] = code(line) !~ /[^[:space:]]/
     }
-    close(cmd)
+    if (r < 0) { print "lean-surface.sh: cannot read " src > "/dev/stderr"; exit 2 }
+    close(src)
   }
   # The first removed line of hunk i that is code, or "".
   function gone(i,   l) {
@@ -155,7 +181,7 @@ awk -F'\t' -v OFS='\t' -v table="$table" -v permitted="$permitted" -v comparator
     return ""
   }
   $1 == "F" { own[$2] = 1; next }
-  $1 == "R" { n = ++nr[$2]; ra[$2, n] = $3 + 0; rb[$2, n] = $4 + 0; next }
+  $1 == "R" { n = ++nr[$2]; ra[$2, n] = $3 + 0; rb[$2, n] = $4 + 0; starts[$2, $3 + 0] = 1; next }
   $1 == "M" { order[++nt] = $2; missing[$2] = 1; next }
   $1 == "T" {
     order[++nt] = $2; c = changed($3, $4, $5)
@@ -193,10 +219,11 @@ awk -F'\t' -v OFS='\t' -v table="$table" -v permitted="$permitted" -v comparator
         if (l < hs[i] + hc[i] && !quiet["", f, l] && !covered(f, l, 0)) { if (!first) first = l; last = l; continue }
         if (first) { ob_f[++no] = f; ob_a[no] = first; ob_b[no] = last; ob_t[no] = clip(text["", f, first]); first = 0 }
       }
-      # Removed code was outside every declaration unless one declaration now covers the hunk.
+      # Removed code may have been outside every declaration, unless declarations cover every
+      # added line and none of those lines starts a declaration.
       if (g != "")
         for (l = hs[i]; l < hs[i] + hc[i]; l++)
-          if (!covered(f, l, 0)) { ob_f[++no] = f; ob_a[no] = hs[i]; ob_b[no] = -1; ob_t[no] = g; break }
+          if (!covered(f, l, 0) || (f, l) in starts) { ob_f[++no] = f; ob_a[no] = hs[i]; ob_b[no] = -1; ob_t[no] = g; break }
     }
     # Such a block can change every declaration below it in its file. Mark the main theorems
     # whose statement or surface has a declaration below one.
@@ -240,3 +267,9 @@ awk -F'\t' -v OFS='\t' -v table="$table" -v permitted="$permitted" -v comparator
           (under[k] == "" ? "" : "\n      above the statement or surface of: " under[k])
     }
   }' "$work/axioms" "$work/hunks" "$work/surface"
+
+if [[ -n $made ]]; then
+  echo
+  echo "The build changed the worktree. The script cannot tell the build's files from other changes, so remove nothing by guesswork: ask the user how to handle them. codex-check.sh needs a clean worktree. Usually the project should ignore .lake/ or commit lake-manifest.json:"
+  echo "$made"
+fi
