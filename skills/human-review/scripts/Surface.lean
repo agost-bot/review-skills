@@ -28,7 +28,8 @@ a matcher or a `where` helper, to the end. Names of bound variables and binder k
 out, and so are the proofs of theorems. A proof inside the body of a definition counts, unless
 Lean moved it into a theorem of its own. The constructors, recursors, `casesOn` and the like,
 `noConfusion` and projections of an inductive type count toward the type only, because the type
-decides them. A statement's fingerprint covers its type in the same way.
+decides them; a type without a line of its own counts in each fingerprint that reaches it. A
+statement's fingerprint covers its type in the same way.
 
 `#human_review_axioms T` prints `A <theorem> <axiom>` for each axiom that `T` depends on, or
 `M <theorem>` if `T` does not exist.
@@ -37,8 +38,8 @@ decides them. A statement's fingerprint covers its type in the same way.
 namespace HumanReview
 
 /-- The constants that a declaration's meaning uses: the type, the body of a definition or of
-an `opaque` declaration, which `#eval` and `native_decide` run, and the constructors of an
-inductive type. A theorem's proof does not change what it means. -/
+an `opaque` declaration, which `#eval` runs unless `implemented_by` names other code, and the
+constructors of an inductive type. A theorem's proof does not change what it means. -/
 def uses (env : Environment) (c : Name) : List Name :=
   match env.find? c with
   | some (.defnInfo d) => d.type.getUsedConstants.toList ++ d.value.getUsedConstants.toList
@@ -179,17 +180,23 @@ def placeOf (cache : IO.Ref (Std.HashMap Name (String × Bool))) (mod : Name) :
   return p
 
 /-- The declarations that Lean made and that `roots` reach, the way that the fingerprint of
-`self` counts them: through declarations that Lean made, up to those that `lined` has and those
-that another inductive type decides. This depends on the definitions alone, not on the rest of
-the surface. -/
+`self` counts them: through declarations that Lean made, up to those that `lined` has. A
+constructor, recursor or projection of another inductive type counts through that type: not at
+all if `lined` has the type, else as the type itself, such as a structure whose name starts with
+`_`. This depends on the definitions alone, not on the rest of the surface. -/
 partial def made (env : Environment) (lined : NameSet) (self : Name) (roots : List Name) :
     Array Name :=
   let rec go (todo : List Name) (seen : NameSet) : NameSet :=
     match todo with
     | [] => seen
     | c :: rest =>
-      if seen.contains c || lined.contains c || (typeOf env c).any (· != self) then go rest seen
-      else go (uses env c ++ rest) (seen.insert c)
+      if seen.contains c || lined.contains c then go rest seen
+      else match typeOf env c with
+        | some t =>
+          if t == self then go (uses env c ++ rest) (seen.insert c)
+          else if lined.contains t then go rest seen
+          else go (t :: rest) seen
+        | none => go (uses env c ++ rest) (seen.insert c)
   (go roots {}).toArray.qsort (·.toString < ·.toString)
 
 elab "#human_review_surface " ids:ident+ : command => liftTermElabM do

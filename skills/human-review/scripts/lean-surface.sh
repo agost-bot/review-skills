@@ -5,7 +5,7 @@
 #
 # Shows which main theorems mean something different at HEAD than at <base-commit>. A theorem
 # means what its statement says, and the statement means what every declaration it mentions
-# means, to the end: the trusted surface. The script builds both commits, <base-commit> in a
+# means, to the end: the trusted surface. The script builds both commits from scratch, each in a
 # temporary copy, and compares what Lean made of each statement and of each declaration on each
 # surface: Surface.lean says how. So any edit that changes what Lean made counts, wherever it is,
 # such as a `variable` line, a comment marker or a definition that shadows another, and an edit
@@ -25,9 +25,9 @@
 # surface at HEAD only), "left" (on this surface at <base-commit> only, with the file and lines
 # of <base-commit>) or "unknown" (when <base-commit> did not build).
 #
-# Lake builds the copy of <base-commit> from scratch. It uses HEAD's .lake/packages if
-# lean-toolchain and lake-manifest.json are the same at both commits; otherwise Lake fetches the
-# packages of <base-commit>, which can take long.
+# A copy uses the worktree's .lake/packages if its lean-toolchain and lake-manifest.json are the
+# same as the worktree's; otherwise Lake fetches the packages into the copy, which can take long.
+# The worktree stays as it is.
 set -euo pipefail
 
 die() { echo "lean-surface.sh: $*" >&2; exit 1; }
@@ -72,14 +72,33 @@ else
   theorems=("$@")
 fi
 
-build_log=$(lake build "+$challenge:olean" "+$solution:olean" 2>&1) || die "lake build failed:
-$build_log"
-# The worktree was clean before the build. A change now came from the build or from someone
-# else, and the script cannot tell which: it removes nothing, and says so at the end.
-made=$(status)
-
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+
+# Lake builds both commits from scratch, each in a copy, so that the worktree stays as it is. It
+# does not track every file that a module reads, such as one that `include_str` reads, so earlier
+# build files could hide a change.
+
+# copy <commit> <name>: check the commit out into $work/<name> through a temporary index, so that
+# the repository's index stays as it is. Prints the copy's top directory.
+copy() {
+  local root=$work/$2
+  mkdir "$root" && root=$(realpath "$root") &&
+    GIT_INDEX_FILE=$work/$2.index git -C "$top" read-tree "$1" &&
+    GIT_INDEX_FILE=$work/$2.index git -C "$top" checkout-index -a --prefix="$root/" &&
+    echo "$root"
+}
+
+# packages <project dir>: share the worktree's packages with a copy only when the same toolchain
+# builds the same revisions of them. Otherwise Lake fetches them into the copy.
+packages() {
+  mkdir -p "$1/.lake"
+  if [[ -d .lake/packages ]] && cmp -s lean-toolchain "$1/lean-toolchain" && cmp -s lake-manifest.json "$1/lake-manifest.json"; then
+    ln -s "$PWD/.lake/packages" "$1/.lake/packages"
+  elif jq -e '(.packages // []) | length > 0' "$1/lake-manifest.json" >/dev/null 2>&1; then
+    echo "lean-surface.sh: Lake fetches packages into the copy of $2, which can take long" >&2
+  fi
+}
 
 # probe <project dir> <top> <module> <output> <command>...: run the commands with the module
 # imported. Paths become relative to <top>.
@@ -95,40 +114,31 @@ probe() {
   grep -E $'^[TSXDMA]\t' <<<"$out" | root="$root/" awk -F'\t' -v OFS='\t' '
     { for (i = 2; i <= NF; i++) if (index($i, ENVIRON["root"]) == 1) $i = substr($i, length(ENVIRON["root"]) + 1); print }' >"$dest" || true
 }
+# Both modules count when they differ at either commit.
 roles=c
-[[ $solution == "$challenge" ]] || roles="c s"
+[[ $solution == "$challenge" && $base_solution == "$base_challenge" ]] || roles="c s"
 surface="#human_review_surface ${theorems[*]}"
 
-err=$(probe "$PWD" "$top" "$challenge" "$work/h.c" "$surface") || die "lean failed on the probe of $challenge:
+htop=$(copy HEAD head) || die "cannot copy HEAD"
+hdir=$htop/$prefix
+packages "$hdir" HEAD
+log=$(cd "$hdir" && lake build "+$challenge:olean" "+$solution:olean" 2>&1) || die "lake build failed:
+$log"
+err=$(probe "$hdir" "$htop" "$challenge" "$work/h.c" "$surface") || die "lean failed on the probe of $challenge:
 $err"
 if [[ $roles != c ]]; then
-  err=$(probe "$PWD" "$top" "$solution" "$work/h.s" "$surface") || die "lean failed on the probe of $solution:
+  err=$(probe "$hdir" "$htop" "$solution" "$work/h.s" "$surface") || die "lean failed on the probe of $solution:
 $err"
 fi
-err=$(probe "$PWD" "$top" "$solution" "$work/axioms" "${theorems[@]/#/#human_review_axioms }") ||
+err=$(probe "$hdir" "$htop" "$solution" "$work/axioms" "${theorems[@]/#/#human_review_axioms }") ||
   die "lean failed on the axioms of $solution:
 $err"
 
-# The copy of <base-commit>, from a temporary index, so that the repository's index stays as it is.
-btop=$work/tree
-mkdir "$btop"
-btop=$(realpath "$btop")
-GIT_INDEX_FILE=$work/index git -C "$top" read-tree "$base"
-GIT_INDEX_FILE=$work/index git -C "$top" checkout-index -a --prefix="$btop/"
+btop=$(copy "$base" base) || die "cannot copy $base"
 bdir=$btop/$prefix
-# Lake builds the copy from scratch: it does not track every file that a module reads, such as
-# one that `include_str` reads, so HEAD's build files could hide a change. The copy shares HEAD's
-# packages only when the same toolchain builds the same revisions of them.
 nobase=
 if [[ -f $bdir/lakefile.toml || -f $bdir/lakefile.lean ]]; then
-  mkdir -p "$bdir/.lake"
-  if [[ -d .lake/packages ]]; then
-    if cmp -s lean-toolchain "$bdir/lean-toolchain" && cmp -s lake-manifest.json "$bdir/lake-manifest.json"; then
-      ln -s "$PWD/.lake/packages" "$bdir/.lake/packages"
-    else
-      echo "lean-surface.sh: lean-toolchain or lake-manifest.json differs at $base, so Lake fetches the packages of $base into the copy, which can take long" >&2
-    fi
-  fi
+  packages "$bdir" "$base"
   cmp -s lean-toolchain "$bdir/lean-toolchain" ||
     echo "lean-surface.sh: lean-toolchain differs at $base, so elan may fetch it" >&2
   if ! (cd "$bdir" && lake build "+$base_challenge:olean" "+$base_solution:olean") >"$work/base.log" 2>&1; then
@@ -284,8 +294,12 @@ awk -F'\t' -v OFS='\t' -v permitted="$permitted" -v comparator="$comparator" '
         where = r == "s" ? " in the solution module" : ""
         if (present["b", r, t] && text["b", r, t] == text["h", r, t]) {
           printf "  %s%s, at %s:\n%s", t, where, loc["h", r, t], text["h", r, t]
-          print "    It prints the same at both commits: an implicit argument or an instance changed. With pp.all, the words that differ:"
-          printf "%s", middle(full["b", r, t], full["h", r, t])
+          if (full["b", r, t] == full["h", r, t])
+            print "    It prints the same at both commits, even with pp.all: a declaration without a line of its own that the statement uses changed, such as one whose name starts with `_`."
+          else {
+            print "    It prints the same at both commits: an implicit argument or an instance changed. With pp.all, the words that differ:"
+            printf "%s", middle(full["b", r, t], full["h", r, t])
+          }
           continue
         }
         if (present["b", r, t]) printf "  %s%s at %s:\n%s", t, where, ENVIRON["base"], text["b", r, t]
@@ -320,9 +334,4 @@ if [[ -n $nobase ]]; then
   echo
   echo "$base did not build, so nothing was compared: read each statement and its surface. The last lines of the build:"
   tail -n 15 "$work/base.log"
-fi
-if [[ -n $made ]]; then
-  echo
-  echo "The build changed the worktree. The script cannot tell the build's files from other changes, so remove nothing by guesswork: ask the user how to handle them. codex-check.sh needs a clean worktree. Usually the project should ignore .lake/ or commit lake-manifest.json:"
-  echo "$made"
 fi

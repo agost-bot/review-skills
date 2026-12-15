@@ -40,13 +40,13 @@ From the Lake project's root, run this skill's script by its full path. The merg
 <directory of this skill>/scripts/lean-surface.sh <merge-base> <table.tsv> <module> <theorem>...
 ```
 
-Without `comparator.json`, give the module that declares the main theorems and their full names, and compare the list of main theorems with the one at the merge base yourself. The script builds HEAD and the merge base, the merge base in a temporary copy, and compares what Lean made of each statement and of each declaration on its surface. So it catches an edit that changes a theorem's meaning wherever the edit is, such as a `variable` line or a comment marker, and it ignores edits to the proofs of theorems, comments and layout. It prints:
+Without `comparator.json`, give the module that declares the main theorems and their full names, and compare the list of main theorems with the one at the merge base yourself. The script builds HEAD and the merge base from scratch, each in a temporary copy, and compares what Lean made of each statement and of each declaration on its surface. So it catches an edit that changes a theorem's meaning wherever the edit is, such as a `variable` line or a comment marker, and it ignores edits to the proofs of theorems, comments and layout. It prints:
 
 - each main theorem that is new, whose statement or surface changed, or that depends on an axiom beyond the standard three (or beyond those `comparator.json` permits);
-- each statement that changed, before and after, as Lean prints it with every `variable` filled in, or the words that differ when an implicit argument or an instance changed;
+- each statement that changed, before and after, as Lean prints it with every `variable` filled in, or the words that differ when an implicit argument or an instance changed, or a note when the change is in a declaration without a line of its own;
 - the declarations that changed, joined a surface or left one, grouped by the main theorems they are on, and apart from them the changed declarations of the toolchain or packages.
 
-`<table.tsv>` gets each main theorem and every declaration on its surface. If the merge base does not build, the script says so and compares nothing: read each statement and its surface yourself. If the build changed the worktree, for example with a `lake-manifest.json` that the project does not commit, the script says so at the end. It cannot tell the build's files from anybody else's, so ask the user how to handle them, because the Codex check in step 4 needs a clean worktree.
+`<table.tsv>` gets each main theorem and every declaration on its surface. If the merge base does not build, the script says so and compares nothing: read each statement and its surface yourself.
 
 Each of these is a **Lean change**:
 
