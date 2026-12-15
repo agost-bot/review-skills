@@ -26,7 +26,9 @@
 # of <base-commit>) or "unknown" (when <base-commit> did not build).
 #
 # Lake and Lean run in a bubblewrap sandbox, where each copy takes the place of the worktree, at
-# the worktree's path, so that an absolute path into the worktree leads into the copy. Only the
+# the worktree's path, so that an absolute path into the worktree leads into the copy. Besides
+# the copy, the sandbox shows only the system's directories and elan with its toolchains, so a
+# build fails if it reads a file from anywhere else. Only the
 # script's temporary directory, and Mathlib's cache, can be written, so the worktree and its
 # packages stay as they are. Each copy clones the git packages that its lake-manifest.json pins
 # from the worktree's checkouts of them, sources only, or Lake fetches them, and builds them from
@@ -65,6 +67,25 @@ untoolchained() {
 PATH=$(untoolchained "$PATH")
 [[ -z ${LD_LIBRARY_PATH:-} ]] || export LD_LIBRARY_PATH=$(untoolchained "$LD_LIBRARY_PATH")
 
+# What the sandbox of the builds shows besides the copy: the system's directories, elan with its
+# toolchains, those that `elan toolchain link` added included, and the resolver's configuration,
+# for downloads. Nothing else is there, so a build that reads a file from anywhere else, such as
+# an executable's srcDir outside the project, fails.
+shown=(--dev /dev --proc /proc)
+for d in /usr /bin /sbin /lib /lib32 /lib64 /libx32 /etc /opt /nix /sys /run/current-system; do
+  if [[ -L $d ]]; then shown+=(--symlink "$(readlink "$d")" "$d")
+  elif [[ -d $d ]]; then shown+=(--ro-bind "$d" "$d"); fi
+done
+d=$(realpath -m /etc/resolv.conf)
+[[ $d == /etc/* || ! -e $d ]] || shown+=(--ro-bind "${d%/*}" "${d%/*}")
+elanhome=${ELAN_HOME:-$HOME/.elan}
+shown+=(--ro-bind "$elanhome" "$elanhome")
+for d in "$elanhome"/* "$elanhome"/toolchains/*; do
+  [[ ! -L $d ]] || shown+=(--ro-bind "$(realpath -m -- "$d")" "$(realpath -m -- "$d")")
+done
+d=$(command -v elan)
+[[ $d == "$elanhome"/* ]] || shown+=(--ro-bind "$d" "$d")
+
 [[ $# -eq 2 || $# -ge 4 ]] || die "usage: lean-surface.sh <base-commit> <table.tsv> [<module> <theorem>...]"
 base=$1 table=$2
 shift 2
@@ -74,7 +95,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 top=$(realpath "$(git rev-parse --show-toplevel)")
 prefix=$(git rev-parse --show-prefix)
 git rev-parse --verify --quiet "$base^{commit}" >/dev/null || die "unknown commit: $base"
-bwrap --ro-bind / / --dev /dev --proc /proc true 2>/dev/null ||
+bwrap "${shown[@]}" true 2>/dev/null ||
   die "bubblewrap (bwrap) is missing or cannot run here. The builds run in its sandbox, so that they cannot change files outside their copies: install it, or review the Lean changes by hand"
 status() { git -C "$top" status --porcelain --untracked-files=normal --ignore-submodules=none; }
 changes=$(status) || die "git status failed"
@@ -149,8 +170,8 @@ toolchain() {
 }
 
 # run <side> <command>...: run the command in the project directory of the copy $work/<side>, in
-# a sandbox where the copy takes the place of the worktree, at $top, and where only $work, and
-# what $writable adds, can be written. Each side has a Lake cache of its own, empty at first, so
+# a sandbox that shows what $shown lists, read-only, and $work, where the copy takes the place of
+# the worktree, at $top. Only $work, and what $writable adds, can be written. Each side has a Lake cache of its own, empty at first, so
 # that neither build restores build files from the other or from earlier builds, and Lake
 # downloads no builds of packages.
 run() {
@@ -158,7 +179,7 @@ run() {
   shift
   tc=$(toolchain "$side")
   [[ -z $tc ]] || { pin=(--setenv ELAN_TOOLCHAIN "$tc"); set -- elan run "$tc" "$@"; }
-  bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc --bind "$work" "$work" \
+  bwrap --die-with-parent "${shown[@]}" --bind "$work" "$work" \
     --bind "$work/$side" "$top" "${writable[@]}" "${pin[@]}" --setenv TMPDIR "$work/tmp" \
     --setenv LAKE_CACHE_DIR "$work/$side.lake-cache" --setenv LAKE_NO_CACHE true \
     --chdir "$top/$prefix" "$@"
@@ -273,8 +294,10 @@ surface="#human_review_surface ${theorems[*]}"
 copy HEAD head >/dev/null || die "cannot copy HEAD"
 err=$(prepare head HEAD) || die "$err
 Review the Lean changes by hand."
-log=$(run head lake --keep-toolchain build "+$challenge:olean" "+$solution:olean" 2>&1) || die "lake build failed:
-$log"
+log=$(run head lake --keep-toolchain build "+$challenge:olean" "+$solution:olean" 2>&1) || die "lake build failed at HEAD:
+$log
+The sandbox shows only the copy, the system's directories and the toolchain, so the build also fails when it reads files from anywhere else.
+Review the Lean changes by hand."
 # Again after the build, in case Lake set up packages then that the first check did not see.
 err=$(paths head HEAD) || die "$err
 Review the Lean changes by hand."
