@@ -210,7 +210,7 @@ paths() {
   out=$(run "$1" lake --keep-toolchain env sh -c 'set -f
     realpath -m -- "$(lean --print-prefix)"
     IFS=:
-    for e in $LEAN_PATH:$LEAN_SRC_PATH; do [ -z "$e" ] || realpath -m -- "$e"; done
+    for e in $LEAN_PATH $LEAN_SRC_PATH; do [ -z "$e" ] || realpath -m -- "$e"; done
     jq -r "(.packages // [])[] | select(.type == \"path\") | .dir" lake-manifest.json 2>/dev/null |
       while IFS= read -r e; do realpath -m -- "$e"; done' 2>"$work/env.log") ||
     { echo "Lake could not set up the copy of $2:"; cat "$work/env.log"; return 1; }
